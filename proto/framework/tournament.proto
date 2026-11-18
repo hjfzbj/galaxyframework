@@ -1,0 +1,116 @@
+// Framework tournament protocol messages (section 2.8 of server_design.md).
+//
+// These proto definitions are framework core assets (section 4.6 protocol
+// management). Business layer must NOT modify field numbers, field types, or
+// delete fields.
+//
+// Message ID assignments (section 2.8 / 4.6, framework common business range
+// 0x00A0-0x00BF allocated for tournament operations):
+//   0x00A0 CreateTournament       - create a new tournament (admin)
+//   0x00A2 CancelTournament       - cancel a tournament (admin)
+//   0x00A4 JoinTournament         - player joins a tournament
+//   0x00A6 SubmitTournamentScore  - player submits a score
+//   0x00A8 GetTournamentInfo      - query a single tournament
+//   0x00AA GetTournamentList      - list tournaments by status
+//
+// Odd message IDs (0x00A1, 0x00A3, ...) carry the paired response with an
+// error_code field (0 = success).
+//
+// Generated C++ code goes to build/generated/ (section 9 Protobuf convention).
+syntax = "proto3";
+
+package galaxy.framework;
+
+option optimize_for = LITE_RUNTIME;
+
+// Create tournament request (message ID 0x00A0).
+message CreateTournamentRequest {
+    string name = 1;
+    string sort_order = 2;        // "asc" / "desc"
+    int64 start_time = 3;         // Unix seconds, 0 = immediate
+    int32 duration = 4;           // seconds
+    int32 max_attempts = 5;       // 0 = unlimited
+    bool join_required = 6;
+    int32 max_players = 7;        // 0 = unlimited
+    string reset_schedule = 8;    // cron, empty = no reset
+}
+
+// Create tournament response (message ID 0x00A1).
+message CreateTournamentResponse {
+    int32 error_code = 1;
+    string message = 2;
+    string tournament_id = 3;     // UUID v4
+}
+
+// Cancel tournament request (message ID 0x00A2).
+message CancelTournamentRequest {
+    string tournament_id = 1;
+}
+
+// Cancel tournament response (message ID 0x00A3).
+message CancelTournamentResponse {
+    int32 error_code = 1;
+    string message = 2;
+}
+
+// Join tournament request (message ID 0x00A4).
+message JoinTournamentRequest {
+    string tournament_id = 1;
+}
+
+// Join tournament response (message ID 0x00A5).
+message JoinTournamentResponse {
+    int32 error_code = 1;
+    string message = 2;
+}
+
+// Submit tournament score request (message ID 0x00A6).
+message SubmitTournamentScoreRequest {
+    string tournament_id = 1;
+    int64 score = 2;
+    bytes metadata = 3;
+}
+
+// Submit tournament score response (message ID 0x00A7).
+message SubmitTournamentScoreResponse {
+    int32 error_code = 1;
+    string message = 2;
+}
+
+// Get tournament info request (message ID 0x00A8).
+message GetTournamentInfoRequest {
+    string tournament_id = 1;
+}
+
+// Get tournament info response (message ID 0x00A9).
+message GetTournamentInfoResponse {
+    int32 error_code = 1;
+    string message = 2;
+    TournamentInfoEntry info = 3;
+}
+
+// Get tournament list request (message ID 0x00AA).
+message GetTournamentListRequest {
+    int32 status = 1;  // 0-3 filter, -1 = all
+}
+
+// Get tournament list response (message ID 0x00AB).
+message GetTournamentListResponse {
+    int32 error_code = 1;
+    string message = 2;
+    repeated TournamentInfoEntry tournaments = 3;
+}
+
+// A single tournament info entry.
+message TournamentInfoEntry {
+    string tournament_id = 1;
+    string name = 2;
+    int32 status = 3;             // 0=SCHEDULED,1=ACTIVE,2=ENDED,3=CANCELED
+    string sort_order = 4;
+    int64 start_time = 5;
+    int32 duration = 6;
+    int32 max_attempts = 7;
+    bool join_required = 8;
+    int32 max_players = 9;
+    int32 current_players = 10;
+}

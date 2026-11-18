@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "defaultId": "srv_01",
+  "servers": [
+    {
+      "id": "srv_01",
+      "name": "本地服务器",
+      "alias": "",
+      "host": "127.0.0.1",
+      "port": 7777,
+      "wsHost": "",
+      "wsPort": 7778,
+      "transport": "tcp",
+      "builtin": true,
+      "lastUsed": "",
+      "reachable": false
+    }
+  ]
+}

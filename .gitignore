@@ -1,0 +1,49 @@
+# Main project build directories. CMAKE_BUILD_TYPE drives the directory name.
+# Section 9 currently implements Debug and Release only (build-debug,
+# build-release) and rejects every other CMAKE_BUILD_TYPE at configure time.
+# The wildcard additionally covers the not-yet-implemented types
+# (build-relwithdebinfo, build-minsizerel) and the Release variant build-tsan,
+# so enabling them later needs no .gitignore edit.
+/build-*/
+
+# Defensive: catch the common mistake of using bare "build/" instead of the
+# section 9 convention (build-debug/ or build-release/). Section 9.1 lets the
+# developer pick any directory via cmake -B, so this cannot cover every
+# possible name, but "build/" is by far the most likely accidental choice.
+/build/
+
+# Main project install directories (same convention as build dirs; install root
+# is specified via cmake --install --prefix).
+/install-*/
+
+# Third-party build directories (per CMAKE_BUILD_TYPE).
+/third_party/build-*/
+
+# Third-party install directories (section 9 layout: install/{config}/{lib}/{triplet}/).
+#  - release/ is intentionally NOT ignored: it is tracked as a build cache
+#    (header-only libs always install to release/{lib}/; compiled libs install
+#    to release/{lib}/{triplet}/).
+#  - debug/ is the only non-release install path: GALAXY_3RDPARTY_CONFIG only
+#    ever resolves to "release" or "debug" (USE_DEBUG_3RD binary switch), so
+#    this exact entry is the sole exception — no wildcard.
+/third_party/install/
+
+# Example project build and install directories (independent CMake projects,
+# same convention as the main project, section 9.1). Build dirs live at
+# examples/build-{type}/{demo}/ and install dirs at examples/install-{type}/
+# (NOT inside the per-demo source dirs). The wildcards below cover both the
+# examples-level dirs and any stray per-source-dir build/install dirs so
+# compiled artifacts (.o, .so) never enter version control.
+/examples/build-*/
+/examples/install-*/
+/examples/*/build-*/
+/examples/*/install-*/
+
+# Python bytecode cache (blackbox acceptance test scripts).
+__pycache__/
+*.pyc
+
+# WorkBuddy workspace data (project-level memory / session state).
+# ★ This directory stores project-related data, NOT a temporary cache.
+#   It must never enter version control (use .workbuddy/memory/ per project).
+.workbuddy/

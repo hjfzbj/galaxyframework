@@ -1,0 +1,41 @@
+{
+  "_doc": "L4 黄金用例（方案书 §5.4）。用法：python judge.py --work <dir> --golden golden_cases.json",
+  "_how_to_fill_evt": [
+    "evt 字段是服务端 evt_code **数字**，不是事件名。客户端侧无 code->名称映射表，",
+    "凭空造映射会在服务端增删事件时静默失真，反而制造假绿。",
+    "反查方法：先跑一局带 --event-log 的对局，从 jsonl 里 kind==\"event\" 的记录读 evt 数字，",
+    "确认语义后再填入本文件。skill 字段是确定的字符串，可直接使用。"
+  ],
+  "_fields": {
+    "name": "用例名",
+    "heroes": "座位->武将，用于指定阵容（--hero seat:hero）",
+    "seed": "服务端种子（--server-seed），固定后对局可复现",
+    "expect_events": "期望出现的事件；每项可用 evt(数字)/seat/skill 做匹配，留空字段不参与匹配"
+  },
+  "cases": [
+    {
+      "name": "苦肉：黄盖发动后应产生带 kurou 标记的结算事件",
+      "heroes": { "0": "huanggai" },
+      "seed": 12345,
+      "expect_events": [
+        { "skill": "kurou" }
+      ]
+    },
+    {
+      "name": "龙胆：赵云转化技应回传 chosen_skill=longdan_sha",
+      "heroes": { "0": "zhaoyun" },
+      "seed": 12345,
+      "expect_events": [
+        { "skill": "longdan_sha" }
+      ]
+    },
+    {
+      "name": "苦肉：SkillFire 事件 evt=12 归因到发动者（黄盖 seat=0）",
+      "heroes": { "0": "huanggai" },
+      "seed": 12345,
+      "expect_events": [
+        { "evt": 12, "seat": 0, "skill": "kurou" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+[submodule "third_party/src/zlib"]
+	path = third_party/src/zlib
+	url = https://github.com/madler/zlib
+[submodule "third_party/src/nlohmann_json"]
+	path = third_party/src/nlohmann_json
+	url = https://github.com/nlohmann/json
+[submodule "third_party/src/quickjs"]
+	path = third_party/src/quickjs
+	url = https://github.com/bellard/quickjs
+[submodule "third_party/src/sqlite3"]
+	path = third_party/src/sqlite3
+	url = https://github.com/sqlite/sqlite
+[submodule "third_party/src/abseil-cpp"]
+	path = third_party/src/abseil-cpp
+	url = https://github.com/abseil/abseil-cpp
+[submodule "third_party/src/openssl"]
+	path = third_party/src/openssl
+	url = https://github.com/openssl/openssl
+[submodule "third_party/src/luajit"]
+	path = third_party/src/luajit
+	url = https://github.com/LuaJIT/LuaJIT
+[submodule "third_party/src/protobuf"]
+	path = third_party/src/protobuf
+	url = https://github.com/protocolbuffers/protobuf
+[submodule "third_party/src/boost"]
+	path = third_party/src/boost
+	url = https://github.com/boostorg/boost

@@ -1,0 +1,80 @@
+{
+  "version": 2,
+  "modes": {
+    "identity_normal": {
+      "title": "身份局",
+      "category": "身份局",
+      "shortName": "普通场",
+      "order": 1,
+      "placeholder": false,
+      "exposed": ["roomName", "maxPlayers", "playTimeSec", "allowChat", "allowSpectate", "encrypted", "password"],
+      "defaults": {
+        "maxPlayers": 5,
+        "playTimeSec": 30,
+        "allowChat": true,
+        "allowSpectate": false,
+        "encrypted": false
+      },
+      "seatMin": 3,
+      "seatMax": 8,
+      "timeMin": 15,
+      "timeMax": 90
+    },
+    "identity_pve": {
+      "title": "人机对战",
+      "category": "身份局",
+      "shortName": "人机对战",
+      "order": 2,
+      "placeholder": false,
+      "exposed": ["seatCount", "playTimeSec", "heroPacks", "cardPacks", "pickHero", "banHero"],
+      "defaults": {
+        "maxPlayers": 5,
+        "playTimeSec": 30,
+        "allowChat": false,
+        "allowSpectate": false,
+        "encrypted": false
+      },
+      "seatMin": 3,
+      "seatMax": 8,
+      "timeMin": 15,
+      "timeMax": 90
+    },
+    "identity_arena": {
+      "title": "竞技场",
+      "category": "身份局",
+      "shortName": "竞技场",
+      "order": 3,
+      "placeholder": true,
+      "exposed": [],
+      "defaults": {
+        "maxPlayers": 5,
+        "playTimeSec": 20,
+        "allowChat": false,
+        "allowSpectate": false,
+        "encrypted": false
+      },
+      "seatMin": 5,
+      "seatMax": 5,
+      "timeMin": 15,
+      "timeMax": 90
+    }
+  },
+  "default": {
+    "title": "身份局",
+    "category": "",
+    "shortName": "",
+    "placeholder": false,
+    "exposed": ["roomName", "maxPlayers", "playTimeSec", "allowChat", "allowSpectate", "encrypted", "password"],
+    "defaults": {
+      "maxPlayers": 5,
+      "playTimeSec": 30,
+      "allowChat": true,
+      "allowSpectate": false,
+      "encrypted": false
+    },
+    "seatMin": 3,
+    "seatMax": 8,
+    "timeMin": 15,
+    "timeMax": 90
+  }
+}

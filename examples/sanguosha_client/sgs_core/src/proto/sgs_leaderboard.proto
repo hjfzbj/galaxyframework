@@ -1,0 +1,47 @@
+syntax = "proto3";
+package sgs;
+
+// 排行榜区字段号契约（方案书 10.2）—— 仅作双端唯一权威，不参与构建。
+// 编解码由 src/codec/leaderboard.cpp 手写调用 protozero。
+//
+// 【消息号】
+//   0x1060  排行榜查询（客户端 → 服务端，handler 返回裸 payload）
+//   0x1062  "排行榜已刷新"广播（服务端 → 客户端，**插件自构完整 wire 帧**；
+//           框架 broadcastGlobal 只裸写字节、不建帧，不自构则客户端长度校验失败直接断连）
+//
+// 【名次语义】框架 getRank 为 ordinal ranking：同分按 playerId 升序占
+//   **不同连续名次**，不存在并列同名次。客户端禁止按"并列同名次"渲染。
+
+// ---- 0x1060 排行榜查询 ----
+message LeaderboardQueryReq {
+  uint32 req_id = 1;      // ★恒非零：0 字节 payload 会被框架 onBeforeMessage 拦截，
+                          //   故首字段必须是 req_id 且客户端不得填 0（否则服务端回 10021）
+  uint64 etag   = 2;      // 0 或旧值 = 全量；等于服务端当前版本 = 节流（列表留空）
+}
+message LeaderboardEntry {
+  int32  rank      = 1;
+  int64  player_id = 2;
+  string nickname  = 3;   // 服务端补：SDK 定长记录不含昵称，需 getPlayerProfile 补齐
+  int64  score     = 4;
+}
+message LeaderboardQueryRsp {
+  uint32 req_id = 1;
+  int32  code   = 2;      // 0=成功；10021 请求非法（如 req_id=0）
+  uint64 etag   = 3;      // 榜单版本号；未变化时回同一值且列表留空
+  repeated LeaderboardEntry top = 4;         // Top100
+  LeaderboardEntry self = 5;                 // ★恒填：不在榜也返回 score=0 / rank=0
+  repeated LeaderboardEntry surrounding = 6; // 自己 ±5
+}
+
+// ---- 0x1062 排行榜已刷新（推送）----
+message LeaderboardRefreshedPush {
+  uint64 etag         = 1;
+  string board_name   = 2;   // 便于多榜共存时客户端区分
+  int32  entry_count  = 3;
+  int64  refreshed_at = 4;   // ms epoch
+}
+
+// ---- 榜单定长记录解包约定（非 protobuf，仅文档）----
+//   getTopPlayers / getLeaderboardPage 返回的是 [4B int32 playerId][8B int64 score]
+//   的**定长 12 字节/条**紧凑数组，且为**原生字节序**（非网络序），
+//   禁止再做字节序转换。空结果时 data=nullptr / length=0，必须先判空再解包。

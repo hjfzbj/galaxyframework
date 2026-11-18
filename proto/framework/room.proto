@@ -1,0 +1,130 @@
+// Framework room protocol messages (section 2.2 of server_design.md).
+//
+// These proto definitions are framework core assets (section 4.6 protocol
+// management). Business layer must NOT modify field numbers, field types, or
+// delete fields. Adding new framework messages requires updating the spec.
+//
+// Message ID assignments (section 2.2 / 4.6, framework common business range
+// 0x0020-0x003F allocated for room operations):
+//   0x0020 CreateRoom    - client-initiated room creation
+//   0x0022 JoinRoom      - join by room ID
+//   0x0024 QuickJoin     - quick join by category
+//   0x0026 LeaveRoom     - leave current room
+//   0x0028 SetReady      - set / cancel ready state
+//   0x002A RoomList      - query active rooms by label
+//
+// Odd message IDs (0x0021, 0x0023, ...) carry the paired response with an
+// error_code field (0 = success). Room state changes that the client did not
+// request (other players joining/leaving, owner change, game start/end) are
+// delivered via server-pushed notifications using the notification system
+// (section 2.7) or dedicated push messages, not via these response messages.
+//
+// Generated C++ code goes to build/generated/ (section 9 Protobuf convention).
+syntax = "proto3";
+
+package galaxy.framework;
+
+option optimize_for = LITE_RUNTIME;
+
+// Create room request (message ID 0x0020). The client provides the room
+// parameters. metadata is a custom binary blob (max 4 KB); label is a
+// key=value string for match-listing filters (section 2.2).
+message CreateRoomRequest {
+    string category    = 1;
+    int32  max_players = 2;
+    bool   encrypted   = 3;
+    string password    = 4;  // required when encrypted is true (max 32 bytes)
+    bytes  metadata    = 5;  // optional, max 4096 bytes
+    string label       = 6;  // optional, max 256 bytes, format key=val;key=val
+    // Optional auto-start flag (field 7, forward-compatible addition).
+    // When true the room advances to PLAYING as soon as it fills, skipping
+    // the prepare/ready phase — mirrors the matchmade-room flow (section 2.5).
+    // Existing clients that omit the field get the default false (no behavior
+    // change). Used by Sdk-08q/r/s blackbox tests to trigger game-start/end
+    // hooks without a server-internal matchmaker.
+    bool   auto_start  = 7;
+}
+
+// Create room response (message ID 0x0021). On success, room_id is the
+// assigned room number.
+message CreateRoomResponse {
+    int32  error_code = 1;  // 0 = success
+    int32  room_id    = 2;
+    string message    = 3;
+}
+
+// Join room request (message ID 0x0022). Join a specific room by ID. For
+// encrypted rooms, the password must match (section 2.2).
+message JoinRoomRequest {
+    int32  room_id  = 1;
+    string password = 2;  // required for encrypted rooms (max 32 bytes)
+}
+
+// Join room response (message ID 0x0023).
+message JoinRoomResponse {
+    int32  error_code = 1;  // 0 = success
+    string message    = 2;
+}
+
+// Quick join request (message ID 0x0024). Join the most recent non-full,
+// non-encrypted, PREPARING room matching the given category (section 2.2).
+message QuickJoinRequest {
+    string category = 1;
+}
+
+// Quick join response (message ID 0x0025). On success, room_id is the joined
+// room.
+message QuickJoinResponse {
+    int32  error_code = 1;  // 0 = success
+    int32  room_id    = 2;
+    string message    = 3;
+}
+
+// Leave room request (message ID 0x0026). The client leaves its current room.
+// Active leave is treated as a flee (cannot re-enter the same room); network
+// disconnect preserves the seat (section 2.2).
+message LeaveRoomRequest {
+    // No parameters; the server knows the player's current room from context.
+}
+
+// Leave room response (message ID 0x0027).
+message LeaveRoomResponse {
+    int32  error_code = 1;  // 0 = success
+    string message    = 2;
+}
+
+// Set ready request (message ID 0x0028). Toggle the player's ready state in
+// the current room (section 2.2).
+message SetReadyRequest {
+    bool ready = 1;
+}
+
+// Set ready response (message ID 0x0029).
+message SetReadyResponse {
+    int32  error_code = 1;  // 0 = success
+    string message    = 2;
+}
+
+// Room list request (message ID 0x002A). Query active rooms matching the
+// given label filter and player-count range (section 2.2).
+message RoomListRequest {
+    string label    = 1;   // key=val;key=val filter, empty = no filter
+    int32  min_size = 2;   // minimum current player count, 0 = no minimum
+    int32  max_size = 3;   // maximum current player count, 0 = no maximum
+    int32  limit    = 4;   // max results, 0 = server default
+}
+
+// Room list response (message ID 0x002B). Returns a list of room summaries
+// matching the query criteria (section 2.2).
+message RoomListResponse {
+    int32  error_code = 1;  // 0 = success
+    repeated int32 room_ids        = 2;
+    repeated string categories     = 3;
+    repeated int32 current_players = 4;
+    repeated int32 max_players     = 5;
+    repeated int32 states          = 6;  // 0=PREPARING, 1=PLAYING
+    repeated bool  encrypted       = 7;
+    repeated bool  locked          = 8;
+    repeated string labels         = 9;
+    string message                 = 10;
+}

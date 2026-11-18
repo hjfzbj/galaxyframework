@@ -1,0 +1,20 @@
+{
+  "mode": "identity_pve",
+  "expect_players": 1,
+  "play_time_sec": 30,
+  "timeout_sec": 60,
+  "steps": [
+    { "action": "connect", "host": "127.0.0.1", "port": 7777, "transport": "tcp" },
+    { "action": "login", "user": "m7neg@test.local", "password": "m7pass123", "auto_register": true },
+    { "action": "pve_create",
+      "seat_count": 6,
+      "play_time_sec": 30,
+      "banned_heroes": "liubei,zhangfei,guanyu,zhugeliang,zhaoyun,machao,huangyueying,sunquan,caocao" },
+    { "action": "wait_ms", "ms": 900 },
+    { "action": "pve_create",
+      "seat_count": 6,
+      "play_time_sec": 30,
+      "hero_packs": "not_a_pack" },
+    { "action": "wait_ms", "ms": 900 }
+  ]
+}

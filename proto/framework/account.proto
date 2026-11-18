@@ -1,0 +1,147 @@
+// Framework account protocol messages (section 2.1 of server_design.md).
+//
+// These proto definitions are framework core assets (section 4.6 protocol
+// management). Business layer must NOT modify field numbers, field types, or
+// delete fields. Adding new framework messages requires updating the spec.
+//
+// Message ID assignments (section 2.1 / 4.6):
+//   0x0010 Login         - email + password login
+//   0x0011 Register      - email + password registration
+//   0x0012 Reconnect     - reconnect with existing access token
+//   0x0013 RefreshToken  - refresh an expired access token
+//   0x0014 DeviceAuth    - device ID authentication
+//   0x0015 CustomAuth    - custom ID authentication
+//   0x0016 ChangePassword - change password with old-password verification
+//
+// Response convention: every request message has a paired response message
+// suffixed "Response" carrying the same message ID. Responses include an
+// error_code field (0 = success) and, on success, the access/refresh tokens
+// and the player_id.
+//
+// Generated C++ code goes to build/generated/ (section 9 Protobuf convention).
+syntax = "proto3";
+
+package galaxy.framework;
+
+option optimize_for = LITE_RUNTIME;
+
+// Login request (message ID 0x0010). Email is case-insensitive: the framework
+// lower-cases the ASCII portion before lookup (section 2.1).
+message LoginRequest {
+    string email    = 1;
+    string password = 2;
+}
+
+// Login response (message ID 0x0010). On success, access_token and
+// refresh_token are returned; the client must store them for subsequent
+// reconnection and token refresh.
+message LoginResponse {
+    int32  error_code     = 1;  // 0 = success
+    string access_token   = 2;
+    string refresh_token  = 3;
+    int32  player_id      = 4;
+    string message        = 5;  // human-readable error detail
+}
+
+// Register request (message ID 0x0011). Email + password registration.
+// The framework creates both an account and a player record in a single
+// transaction (section 2.1).
+message RegisterRequest {
+    string email    = 1;
+    string password = 2;
+}
+
+// Register response (message ID 0x0011). On success, the client may proceed
+// directly to login or use the returned tokens (the framework auto-logs-in
+// after successful registration).
+message RegisterResponse {
+    int32  error_code     = 1;  // 0 = success
+    string access_token   = 2;
+    string refresh_token  = 3;
+    int32  player_id      = 4;
+    string message        = 5;
+}
+
+// Reconnect request (message ID 0x0012). The client sends its existing
+// access token to resume a previous session on a new connection. If the
+// token is valid and not expired, the session is rebound (section 2.1).
+message ReconnectRequest {
+    string access_token = 1;
+}
+
+// Reconnect response (message ID 0x0012). On success, player_id is returned
+// and the connection enters the Bound phase. On failure, error_code
+// indicates why (invalid/expired token, room dissolved, etc.).
+message ReconnectResponse {
+    int32  error_code = 1;  // 0 = success
+    int32  player_id  = 2;
+    string message    = 3;
+}
+
+// Refresh token request (message ID 0x0013). The client sends its refresh
+// token to obtain a new access token. The old refresh token is immediately
+// invalidated (token rotation, section 2.1).
+message RefreshTokenRequest {
+    string refresh_token = 1;
+}
+
+// Refresh token response (message ID 0x0013). Returns the new access token
+// and the rotated refresh token.
+message RefreshTokenResponse {
+    int32  error_code     = 1;  // 0 = success
+    string access_token   = 2;
+    string refresh_token  = 3;  // rotated refresh token
+    int32  player_id      = 4;
+    string message        = 5;
+}
+
+// Device authentication request (message ID 0x0014). Login or register via
+// device ID. The framework auto-creates a virtual account if the device ID
+// is new (section 2.1).
+message DeviceAuthRequest {
+    string device_id = 1;
+}
+
+// Device authentication response (message ID 0x0014).
+message DeviceAuthResponse {
+    int32  error_code     = 1;  // 0 = success
+    string access_token   = 2;
+    string refresh_token  = 3;
+    int32  player_id      = 4;
+    string message        = 5;
+}
+
+// Custom authentication request (message ID 0x0015). Login or register via
+// a custom ID provided by a third-party system. The framework auto-creates
+// a virtual account if the custom ID is new (section 2.1).
+message CustomAuthRequest {
+    string custom_id = 1;
+}
+
+// Custom authentication response (message ID 0x0015).
+message CustomAuthResponse {
+    int32  error_code     = 1;  // 0 = success
+    string access_token   = 2;
+    string refresh_token  = 3;
+    int32  player_id      = 4;
+    string message        = 5;
+}
+
+// Change password request (message ID 0x0016). The connection MUST already
+// be bound to an authenticated session (the player is identified from the
+// session, not from the payload), so no player_id is carried on the wire.
+// On success the framework invalidates ALL of the player's tokens and
+// disconnects every one of their connections (section 2.1), so the client
+// must re-login with the new password.
+message ChangePasswordRequest {
+    string old_password = 1;
+    string new_password = 2;
+}
+
+// Change password response (message ID 0x0016).
+// Error codes: 0 success, 1002 PasswordTooWeak (new password),
+// 1011 OldPasswordWrong.
+message ChangePasswordResponse {
+    int32  error_code = 1;  // 0 = success
+    string message    = 2;
+}

@@ -1,0 +1,14 @@
+{
+  "mode": "identity_pve",
+  "expect_players": 1,
+  "play_time_sec": 15,
+  "timeout_sec": 60,
+  "steps": [
+    { "action": "connect", "host": "127.0.0.1", "port": 7777, "transport": "tcp" },
+    { "action": "login", "user": "m6pve@test.local", "password": "m6pass123", "auto_register": true },
+    { "action": "pve_create", "seat_count": 3, "play_time_sec": 15 },
+    { "action": "wait_game_start" },
+    { "action": "auto_play_until_game_over", "max_rounds": 300, "seed": 20261111 },
+    { "action": "assert_game_over", "expected_winner_side": "any" }
+  ]
+}

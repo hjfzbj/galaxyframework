@@ -1,0 +1,25 @@
+{
+  "//": "S10 第 6 章 M6-3 / M6-5 / M6-10 客侧：房间列表锁徽证据、三类密码回执、正确入房、配置同步、被踢事件",
+  "//2": "room_id 由编排脚本从房主侧 room_create_ok 行解析后回填（见 S10_ch6_测试与验收.md §5）",
+  "steps": [
+    { "action": "connect" },
+    { "action": "login", "user": "m6guest@test.local", "password": "pw123456", "auto_register": true },
+    { "action": "room_list" },
+
+    { "action": "room_join_expect", "room_id": 1, "password": "wrong-pwd", "code": 2004 },
+    { "action": "room_join_expect", "room_id": 1, "password": "0123456789012345678901234567890123", "code": 2014 },
+    { "action": "room_join", "room_id": 1, "password": "abc123" },
+    { "action": "wait_ms", "ms": 900 },
+    { "action": "dump_room" },
+    { "action": "assert_players", "count": 2 },
+
+    { "action": "wait_ms", "ms": 8000 },
+    { "action": "dump_room" },
+    { "action": "assert_room", "key": "play_time_sec", "equals": "15" },
+    { "action": "assert_room", "key": "allow_chat", "equals": "true" },
+
+    { "action": "room_ready", "ready": true },
+    { "action": "wait_room_event", "evt": 4 },
+    { "action": "dump_room" }
+  ]
+}

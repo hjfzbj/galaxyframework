@@ -1,0 +1,24 @@
+{
+  "//": "S10 第 6 章 M6-8 房主侧：4 人房只房主准备，等客侧未准备归零被请离",
+  "//2": "房主先 room_ready 清掉自己的防占位 deadline，避免房间被连带解散（M6-8 目标是普通玩家）",
+  "steps": [
+    { "action": "connect" },
+    { "action": "login", "user": "m6kick_host@test.local", "password": "pw123456", "auto_register": true },
+    { "action": "room_create", "mode_id": "identity_normal", "seat_count": 4,
+      "play_time_sec": 30, "allow_chat": true, "allow_spectate": false,
+      "encrypted": false, "label": "M6归零" },
+    { "action": "room_ready", "ready": true },
+    { "action": "wait_ms", "ms": 4000 },
+    { "action": "dump_room" },
+    { "action": "wait_ms", "ms": 50000 },
+    { "action": "dump_room" },
+    { "action": "wait_ms", "ms": 50000 },
+    { "action": "dump_room" },
+    { "action": "wait_ms", "ms": 50000 },
+    { "action": "dump_room" },
+    { "action": "wait_ms", "ms": 30000 },
+    { "action": "dump_room" },
+    { "action": "assert_players", "count": 1 },
+    { "action": "room_leave" }
+  ]
+}

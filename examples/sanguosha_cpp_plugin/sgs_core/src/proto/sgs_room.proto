@@ -1,0 +1,153 @@
+syntax = "proto3";
+package sgs;
+
+// 房间区字段号契约（方案书 7.4）—— 仅作双端唯一权威，不参与构建。
+// 编解码由 src/codec/room.cpp 手写调用 protozero。
+//
+// ★字段号契约「只增不改」：已发布字段的编号与类型永不变更，新增字段一律
+//   追加到末尾（GameConfigBrief 6/7、AntiSquatEvt 4 均为 S-12/S-19 阶段追加）。
+// ★S-14 / D-02：房间倒计时条复用 0x1048 RoomEventPush + 新事件码 evt=11，
+//   **不新增消息号**；负载 RoomTimerEvt 见文末。双端 proto 副本逐字一致。
+
+message GameConfigBrief {
+  int32  seat_count     = 1;
+  int32  play_time_sec  = 2;
+  bool   allow_chat     = 3;
+  bool   allow_spectate = 4;
+  string mode_id        = 5;
+  repeated string hero_packs = 6;  // S-12：武将包，缺失回落 ["standard"]
+  repeated string card_packs = 7;  // S-12：牌堆包，缺失回落 ["standard","standard_ex"]
+}
+message SeatBrief {
+  int32  seat       = 1;
+  int64  player_id  = 2;
+  string nickname   = 3;
+  bool   is_ai      = 4;
+  string ai_name    = 5;
+  bool   ready      = 6;
+}
+message ModeInfo {
+  string mode_id      = 1;
+  string display_name = 2;
+  int32  min_seats    = 3;
+  int32  max_seats    = 4;
+  GameConfigBrief default_cfg = 5;
+}
+
+// ---- 0x1040 查询模式信息 ----
+message GetModeInfoReq { uint32 req_id = 1; }
+message GetModeInfoRsp {
+  uint32 req_id = 1;
+  int32  code   = 2;
+  repeated ModeInfo modes = 3;
+}
+
+// ---- 0x1042 查询房间 ----
+message QueryRoomReq { uint32 req_id = 1; int32 room_id = 2; }
+message QueryRoomRsp {
+  uint32 req_id        = 1;
+  int32  code          = 2;   // 0=ok；10009=房间不存在
+  int32  room_id       = 3;
+  string mode_id       = 4;
+  int32  owner_seat    = 5;
+  int32  state         = 6;   // 0=PREPARING / 1=PLAYING
+  bool   in_game       = 7;
+  GameConfigBrief cfg  = 8;
+  repeated SeatBrief seats = 9;
+}
+
+// ---- 0x1044 开局 ----
+message SGSStartGameReq { uint32 req_id = 1; }
+message SGSStartGameRsp { uint32 req_id = 1; int32 code = 2; string reason = 3; }
+
+// ---- 0x1046 改配置 ----
+// ★"不改"有两种约定：数值字段 0=不改；三态字段 -1=不改/0=关闭/1=开启
+message UpdateRoomConfigReq {
+  uint32 req_id        = 1;
+  int32  seat_count    = 2;   // 0=不改
+  int32  play_time_sec = 3;   // 0=不改
+  int32  allow_chat    = 4;   // -1=不改，0=关闭，1=开启
+  int32  allow_spectate = 5;  // 同前
+}
+message UpdateRoomConfigRsp { uint32 req_id = 1; int32 code = 2; string reason = 3; }
+
+// ---- 0x104A 调试终局 ----
+message SGSDebugEndGameReq { uint32 req_id = 1; int32 forced_result = 2; }
+message SGSDebugEndGameRsp { uint32 req_id = 1; int32 code = 2; string reason = 3; }
+
+// ---- 0x104E 踢人 ----
+message SGSKickPlayerReq { uint32 req_id = 1; int64 target_player_id = 2; int32 reason = 3; }
+message SGSKickPlayerRsp { uint32 req_id = 1; int32 code = 2; string reason = 3; }
+
+// ---- 0x1050 创建 PVE 会话 ----
+// ★S-16：field 7–10 为**插件自定义协议扩展**（MINOR，只增不改）；
+//   基线的 1–6 语义与取值完全不变，旧客户端不带这些字段时服务端按配置默认。
+message PveCreateReq {
+  uint32 req_id       = 1;
+  int32  seat_count   = 2;
+  int32  play_time_sec = 3;
+  int64  dbg_seed     = 4;
+  string dbg_hero     = 5;
+  int32  dbg_seat     = 6;
+  repeated string hero_packs     = 7;   // 启用的武将包（须 ⊆ 配置可用包）
+  repeated string card_packs     = 8;   // 启用的卡牌包（须 ⊆ 配置可用包）
+  repeated string banned_heroes  = 9;   // 禁将（上限 8）
+  string          preferred_hero = 10;  // 点将（本人候选池必含此将）
+}
+message PveCreateRsp {
+  uint32 req_id     = 1;
+  int32  code       = 2;
+  uint64 session_id = 3;
+  repeated SeatBrief seats = 4;
+  string reason     = 5;
+  // ★S-16：回显**实际生效**值（服务端可能因越权/越界回落默认），供 UI 确认
+  repeated string hero_packs     = 6;
+  repeated string card_packs     = 7;
+  repeated string banned_heroes  = 8;
+  string          preferred_hero = 9;
+}
+
+// ---- 0x1052 离开 PVE 会话 ----
+message PveLeaveReq { uint32 req_id = 1; uint64 session_id = 2; }
+message PveLeaveRsp { uint32 req_id = 1; int32 code = 2; string reason = 3; }
+
+// ---- 事件推送：事件码 + bytes 负载（不用 oneof）----
+message RoomEventPush { int32 room_id = 1; uint32 evt_code = 2; bytes payload = 3; }
+message PveEventPush  { uint64 session_id = 1; uint32 evt_code = 2; bytes payload = 3; }
+
+// 事件负载子消息
+message PlayerJoinEvt  { SeatBrief seat = 1; repeated int32 same_ip_with = 2; }
+message PlayerLeaveEvt { int32 seat = 1; int64 player_id = 2; }
+message PlayerReadyEvt { int32 seat = 1; bool ready = 2; }
+message PlayerKickedEvt{ int32 seat = 1; int64 player_id = 2; int32 reason = 3; }
+message OwnerChangedEvt{ int32 seat = 1; int64 player_id = 2; }
+message SameIpMarkEvt  { int32 seat = 1; repeated int32 same_ip_with = 2; }
+message ConfigChangedEvt { GameConfigBrief cfg = 1; }
+message RoomDismissEvt { int32 room_id = 1; int32 reason = 2; }
+message SessionStartEvt { uint64 session_id = 1; repeated SeatBrief seats = 2; }
+message SessionEndEvt   { uint64 session_id = 1; int32 result = 2; }
+message DismissEvt      { uint64 session_id = 1; }
+
+// ---- S4b：防占位三段式降级负载（事件码 8=AskLeave / 9=KickSuggest）----
+// ★S-19：field4 auto_action 为新增字段（「只增不改」）—— true 表示客户端须
+//   自动离场/自动踢，不弹确认（stage2 重推 AskLeave 时置 true）。
+message AntiSquatEvt {
+  int32 seat        = 1;
+  int64 player_id   = 2;
+  int32 stage       = 3;
+  bool  auto_action = 4;
+}
+
+// ---- S-14 / D-02：房间倒计时条 ----
+// ★复用 0x1048 RoomEventPush + 事件码 evt=11（不新增消息号）。
+// ★字段号契约「只增不改」；全部为相对剩余毫秒，不带绝对时间戳。
+//   kind: "unready"|"grace"|"owner"|"offline"；action: "" 或 "auto_kick"。
+message RoomTimerEvt {
+  string kind         = 1;
+  int32  seat         = 2;
+  int64  player_id    = 3;
+  int32  remaining_ms = 4;
+  int32  total_ms     = 5;
+  string action       = 6;
+  uint32 seq          = 7;
+}

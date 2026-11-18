@@ -1,0 +1,45 @@
+// Framework match protocol messages (section 2.5 of server_design.md).
+//
+// These proto definitions are framework core assets (section 4.6 protocol
+// management). Business layer must NOT modify field numbers, field types, or
+// delete fields.
+//
+// Message ID assignments (section 2.5 / 4.6, framework common business range
+// 0x0060-0x007F allocated for match operations):
+//   0x0060 MatchEnqueue - enqueue into the match pool
+//   0x0062 MatchCancel  - cancel a pending match
+//
+// Odd message IDs (0x0061, 0x0063, ...) carry the paired response with an
+// error_code field (0 = success). Match success/failure outcomes are
+// delivered via server-pushed notifications using the notification system
+// (section 2.7), driven by the onMatchSuccess / onMatchCanceled hooks.
+//
+// Generated C++ code goes to build/generated/ (section 9 Protobuf convention).
+syntax = "proto3";
+
+package galaxy.framework;
+
+option optimize_for = LITE_RUNTIME;
+
+// Match enqueue request (message ID 0x0060).
+message MatchEnqueueRequest {
+    int32 required_players = 1;
+    string match_criteria = 2;            // "key=val;..." max 256 bytes
+    bytes user_match_data = 3;            // binary, max 1KB
+}
+
+// Match enqueue response (message ID 0x0061).
+message MatchEnqueueResponse {
+    int32 error_code = 1;
+    string message = 2;
+}
+
+// Match cancel request (message ID 0x0062).
+message MatchCancelRequest {
+}
+
+// Match cancel response (message ID 0x0063).
+message MatchCancelResponse {
+    int32 error_code = 1;
+    string message = 2;
+}

@@ -1,0 +1,15 @@
+{
+  "//": "S10 第 6 章 M6-4 场景② 的对端：开一个加密房并 Hold 住，让 quickJoin 探针在「只有加密房」的环境里跑",
+  "steps": [
+    { "action": "connect" },
+    { "action": "login", "user": "m6enc_host@test.local", "password": "pw123456", "auto_register": true },
+    { "action": "room_create", "mode_id": "identity_normal", "seat_count": 4,
+      "play_time_sec": 30, "allow_chat": true, "allow_spectate": false,
+      "encrypted": true, "password": "abc123", "label": "M6加密" },
+    { "action": "wait_ms", "ms": 1000 },
+    { "action": "dump_room" },
+    { "action": "wait_ms", "ms": 12000 },
+    { "action": "dump_room" },
+    { "action": "room_leave" }
+  ]
+}

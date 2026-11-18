@@ -1,0 +1,90 @@
+// Framework chat protocol messages (section 2.4 of server_design.md).
+//
+// These proto definitions are framework core assets (section 4.6 protocol
+// management). Business layer must NOT modify field numbers, field types, or
+// delete fields.
+//
+// Message ID assignments (section 2.4 / 4.6, framework common business range
+// 0x0040-0x005F allocated for chat operations):
+//   0x0040 JoinChannel        - subscribe to a channel
+//   0x0042 LeaveChannel       - unsubscribe from a channel
+//   0x0044 SendChannelMessage - send a message to a channel
+//   0x0046 GetChannelHistory  - fetch historical messages (cursor pagination)
+//
+// Odd message IDs (0x0041, 0x0043, ...) carry the paired response with an
+// error_code field (0 = success). Incoming chat messages from other players
+// are delivered via server-pushed ChatMessagePush (0x0048).
+//
+// Generated C++ code goes to build/generated/ (section 9 Protobuf convention).
+syntax = "proto3";
+
+package galaxy.framework;
+
+option optimize_for = LITE_RUNTIME;
+
+// Join channel request (message ID 0x0040).
+message JoinChannelRequest {
+    string channel_id = 1;
+}
+
+// Join channel response (message ID 0x0041).
+message JoinChannelResponse {
+    int32 error_code = 1;
+    string message = 2;
+}
+
+// Leave channel request (message ID 0x0042).
+message LeaveChannelRequest {
+    string channel_id = 1;
+}
+
+// Leave channel response (message ID 0x0043).
+message LeaveChannelResponse {
+    int32 error_code = 1;
+    string message = 2;
+}
+
+// Send channel message request (message ID 0x0044).
+message SendChannelMessageRequest {
+    string channel_id = 1;
+    string message = 2;
+}
+
+// Send channel message response (message ID 0x0045).
+message SendChannelMessageResponse {
+    int32 error_code = 1;
+    string message = 2;
+    int64 timestamp = 3;  // server-assigned message timestamp
+}
+
+// Get channel history request (message ID 0x0046).
+message GetChannelHistoryRequest {
+    string channel_id = 1;
+    int64 before_time = 2;  // exclusive, 0 = most recent
+    int32 count = 3;
+}
+
+// Get channel history response (message ID 0x0047).
+message GetChannelHistoryResponse {
+    int32 error_code = 1;
+    string message = 2;
+    repeated ChatMessageEntry messages = 3;
+}
+
+// Server-pushed chat message (message ID 0x0048). Delivered to all online
+// subscribers of a channel when a message is sent.
+message ChatMessagePush {
+    string channel_id = 1;
+    int32 sender_id = 2;
+    string message = 3;
+    int64 timestamp = 4;
+}
+
+// A single chat history entry.
+message ChatMessageEntry {
+    int64 id = 1;
+    string channel_id = 2;
+    int32 sender_id = 3;
+    string message = 4;
+    int64 timestamp = 5;
+}

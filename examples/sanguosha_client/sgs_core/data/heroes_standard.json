@@ -1,0 +1,647 @@
+{
+ "version": "1.0",
+ "pack": "standard",
+ "heroes": {
+  "liubei": {
+   "name": "刘备",
+   "kingdom": "SHU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": true,
+   "skills": [
+    "rende",
+    "jijiang"
+   ],
+   "skill_defs": [
+    {
+     "id": "rende",
+     "name": "仁德",
+     "class": "normal",
+     "locked": false,
+     "desc": "出牌阶段，你可以将任意张手牌交给其他角色，然后你本阶段以此法给出第二张牌或更多时，你回复1点体力。"
+    },
+    {
+     "id": "jijiang",
+     "name": "激将",
+     "class": "lord",
+     "locked": false,
+     "desc": "主公技，其他蜀势力角色可以在你需要时代替你使用或打出【杀】（视为由你使用或打出）。"
+    }
+   ]
+  },
+  "guanyu": {
+   "name": "关羽",
+   "kingdom": "SHU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "wusheng"
+   ],
+   "skill_defs": [
+    {
+     "id": "wusheng",
+     "name": "武圣",
+     "class": "normal",
+     "locked": false,
+     "desc": "你可以将一张红色牌当【杀】使用或打出。"
+    }
+   ]
+  },
+  "zhangfei": {
+   "name": "张飞",
+   "kingdom": "SHU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "paoxiao"
+   ],
+   "skill_defs": [
+    {
+     "id": "paoxiao",
+     "name": "咆哮",
+     "class": "normal",
+     "locked": true,
+     "desc": "锁定技，你使用【杀】无次数限制。"
+    }
+   ]
+  },
+  "zhugeliang": {
+   "name": "诸葛亮",
+   "kingdom": "SHU",
+   "gender": "male",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "guanxing",
+    "kongcheng"
+   ],
+   "skill_defs": [
+    {
+     "id": "guanxing",
+     "name": "观星",
+     "class": "normal",
+     "locked": false,
+     "desc": "准备阶段，你可以观看牌堆顶的X张牌（X为存活角色数且至多为5），然后以任意顺序置于牌堆顶或牌堆底。"
+    },
+    {
+     "id": "kongcheng",
+     "name": "空城",
+     "class": "normal",
+     "locked": true,
+     "desc": "锁定技，若你没有手牌，你不能成为【杀】或【决斗】的目标。"
+    }
+   ]
+  },
+  "zhaoyun": {
+   "name": "赵云",
+   "kingdom": "SHU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "longdan"
+   ],
+   "skill_defs": [
+    {
+     "id": "longdan",
+     "name": "龙胆",
+     "class": "normal",
+     "locked": false,
+     "desc": "你可以将一张【杀】当【闪】、【闪】当【杀】使用或打出。"
+    }
+   ]
+  },
+  "machao": {
+   "name": "马超",
+   "kingdom": "SHU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "tieqi",
+    "mashu"
+   ],
+   "skill_defs": [
+    {
+     "id": "tieqi",
+     "name": "铁骑",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你使用【杀】指定目标后，你可以判定，若为红色，其不能使用【闪】响应此【杀】。"
+    },
+    {
+     "id": "mashu",
+     "name": "马术",
+     "class": "normal",
+     "locked": true,
+     "desc": "锁定技，你计算与其他角色的距离-1。"
+    }
+   ]
+  },
+  "huangyueying": {
+   "name": "黄月英",
+   "kingdom": "SHU",
+   "gender": "female",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "jizhi",
+    "qicai"
+   ],
+   "skill_defs": [
+    {
+     "id": "jizhi",
+     "name": "集智",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你使用普通锦囊牌时，你可以摸一张牌。"
+    },
+    {
+     "id": "qicai",
+     "name": "奇才",
+     "class": "normal",
+     "locked": true,
+     "desc": "锁定技，你使用锦囊牌无距离限制。"
+    }
+   ]
+  },
+  "sunquan": {
+   "name": "孙权",
+   "kingdom": "WU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": true,
+   "skills": [
+    "zhiheng",
+    "jiuyuan"
+   ],
+   "skill_defs": [
+    {
+     "id": "zhiheng",
+     "name": "制衡",
+     "class": "normal",
+     "locked": false,
+     "desc": "出牌阶段限一次，你可以弃置任意张牌，然后摸等量张牌。"
+    },
+    {
+     "id": "jiuyuan",
+     "name": "救援",
+     "class": "lord",
+     "locked": true,
+     "desc": "主公技，锁定技，其他吴势力角色对你使用【桃】的回复值+1。"
+    }
+   ]
+  },
+  "ganning": {
+   "name": "甘宁",
+   "kingdom": "WU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "qixi"
+   ],
+   "skill_defs": [
+    {
+     "id": "qixi",
+     "name": "奇袭",
+     "class": "normal",
+     "locked": false,
+     "desc": "你可以将一张黑色牌当【过河拆桥】使用。"
+    }
+   ]
+  },
+  "lvmeng": {
+   "name": "吕蒙",
+   "kingdom": "WU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "keji"
+   ],
+   "skill_defs": [
+    {
+     "id": "keji",
+     "name": "克己",
+     "class": "normal",
+     "locked": false,
+     "desc": "若你未于本回合出牌阶段使用或打出过【杀】，你可以跳过弃牌阶段。"
+    }
+   ]
+  },
+  "huanggai": {
+   "name": "黄盖",
+   "kingdom": "WU",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "kurou"
+   ],
+   "skill_defs": [
+    {
+     "id": "kurou",
+     "name": "苦肉",
+     "class": "normal",
+     "locked": false,
+     "desc": "出牌阶段，你可以失去1点体力，然后摸两张牌。"
+    }
+   ]
+  },
+  "zhouyu": {
+   "name": "周瑜",
+   "kingdom": "WU",
+   "gender": "male",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "yingzi",
+    "fanjian"
+   ],
+   "skill_defs": [
+    {
+     "id": "yingzi",
+     "name": "英姿",
+     "class": "normal",
+     "locked": false,
+     "desc": "摸牌阶段，你可以多摸一张牌。"
+    },
+    {
+     "id": "fanjian",
+     "name": "反间",
+     "class": "normal",
+     "locked": false,
+     "desc": "出牌阶段限一次，你可以令一名其他角色选择一种花色，令其获得并展示你的一张手牌，若此牌花色与其选择的花色不同，你对其造成1点伤害。"
+    }
+   ]
+  },
+  "daqiao": {
+   "name": "大乔",
+   "kingdom": "WU",
+   "gender": "female",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "guose",
+    "liuli"
+   ],
+   "skill_defs": [
+    {
+     "id": "guose",
+     "name": "国色",
+     "class": "normal",
+     "locked": false,
+     "desc": "你可以将一张方片牌当【乐不思蜀】使用。"
+    },
+    {
+     "id": "liuli",
+     "name": "流离",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你成为【杀】的目标时，你可以弃置一张牌并将此【杀】转移给你攻击范围内的一名其他角色。"
+    }
+   ]
+  },
+  "luxun": {
+   "name": "陆逊",
+   "kingdom": "WU",
+   "gender": "male",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "qianxun",
+    "lianying"
+   ],
+   "skill_defs": [
+    {
+     "id": "qianxun",
+     "name": "谦逊",
+     "class": "normal",
+     "locked": true,
+     "desc": "锁定技，你不能成为【顺手牵羊】和【乐不思蜀】的目标。"
+    },
+    {
+     "id": "lianying",
+     "name": "连营",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你失去最后的手牌后，你可以摸一张牌。"
+    }
+   ]
+  },
+  "caocao": {
+   "name": "曹操",
+   "kingdom": "WEI",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": true,
+   "skills": [
+    "jianxiong",
+    "hujia"
+   ],
+   "skill_defs": [
+    {
+     "id": "jianxiong",
+     "name": "奸雄",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你受到伤害后，你可以获得造成此伤害的牌。"
+    },
+    {
+     "id": "hujia",
+     "name": "护驾",
+     "class": "lord",
+     "locked": false,
+     "desc": "主公技，其他魏势力角色可以在你需要时代替你使用或打出【闪】（视为由你使用或打出）。"
+    }
+   ]
+  },
+  "simayi": {
+   "name": "司马懿",
+   "kingdom": "WEI",
+   "gender": "male",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "fankui",
+    "guicai"
+   ],
+   "skill_defs": [
+    {
+     "id": "fankui",
+     "name": "反馈",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你受到伤害后，你可以获得伤害来源的一张牌。"
+    },
+    {
+     "id": "guicai",
+     "name": "鬼才",
+     "class": "normal",
+     "locked": false,
+     "desc": "当一张判定牌生效前，你可以用一张手牌代替之。"
+    }
+   ]
+  },
+  "xiahoudun": {
+   "name": "夏侯惇",
+   "kingdom": "WEI",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "ganglie"
+   ],
+   "skill_defs": [
+    {
+     "id": "ganglie",
+     "name": "刚烈",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你受到伤害后，你可以判定，若结果不为红桃，伤害来源选择弃置两张手牌或受到1点伤害。"
+    }
+   ]
+  },
+  "zhangliao": {
+   "name": "张辽",
+   "kingdom": "WEI",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "tuxi"
+   ],
+   "skill_defs": [
+    {
+     "id": "tuxi",
+     "name": "突袭",
+     "class": "normal",
+     "locked": false,
+     "desc": "摸牌阶段，你可以改为获得至多两名角色的各一张手牌。"
+    }
+   ]
+  },
+  "xuchu": {
+   "name": "许褚",
+   "kingdom": "WEI",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "luoyi"
+   ],
+   "skill_defs": [
+    {
+     "id": "luoyi",
+     "name": "裸衣",
+     "class": "normal",
+     "locked": false,
+     "desc": "摸牌阶段，你可以少摸一张牌，然后你本回合使用【杀】或【决斗】造成的伤害+1。"
+    }
+   ]
+  },
+  "guojia": {
+   "name": "郭嘉",
+   "kingdom": "WEI",
+   "gender": "male",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "tiandu",
+    "yiji"
+   ],
+   "skill_defs": [
+    {
+     "id": "tiandu",
+     "name": "天妒",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你的判定牌生效后，你可以获得此牌。"
+    },
+    {
+     "id": "yiji",
+     "name": "遗计",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你受到1点伤害后，你可以观看牌堆顶的两张牌，然后将这些牌交给任意角色。"
+    }
+   ]
+  },
+  "zhenji": {
+   "name": "甄姬",
+   "kingdom": "WEI",
+   "gender": "female",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "luoshen",
+    "qingguo"
+   ],
+   "skill_defs": [
+    {
+     "id": "luoshen",
+     "name": "洛神",
+     "class": "normal",
+     "locked": false,
+     "desc": "准备阶段，你可以判定，若结果为黑色，你获得此牌，然后你可以重复此流程。"
+    },
+    {
+     "id": "qingguo",
+     "name": "倾国",
+     "class": "normal",
+     "locked": false,
+     "desc": "你可以将一张黑色手牌当【闪】使用或打出。"
+    }
+   ]
+  },
+  "huatuo": {
+   "name": "华佗",
+   "kingdom": "QUN",
+   "gender": "male",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "jijiu",
+    "qingnang"
+   ],
+   "skill_defs": [
+    {
+     "id": "jijiu",
+     "name": "急救",
+     "class": "normal",
+     "locked": false,
+     "desc": "在你的回合外，你可以将一张红色牌当【桃】使用。"
+    },
+    {
+     "id": "qingnang",
+     "name": "青囊",
+     "class": "normal",
+     "locked": false,
+     "desc": "出牌阶段限一次，你可以弃置一张手牌令一名角色回复1点体力。"
+    }
+   ]
+  },
+  "lvbu": {
+   "name": "吕布",
+   "kingdom": "QUN",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "wushuang"
+   ],
+   "skill_defs": [
+    {
+     "id": "wushuang",
+     "name": "无双",
+     "class": "normal",
+     "locked": true,
+     "desc": "锁定技，你使用的【杀】需两张【闪】才能抵消；与你【决斗】的角色每次需打出两张【杀】。"
+    }
+   ]
+  },
+  "diaochan": {
+   "name": "貂蝉",
+   "kingdom": "QUN",
+   "gender": "female",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "biyue",
+    "lijian"
+   ],
+   "skill_defs": [
+    {
+     "id": "biyue",
+     "name": "闭月",
+     "class": "normal",
+     "locked": false,
+     "desc": "结束阶段，你可以摸一张牌。"
+    },
+    {
+     "id": "lijian",
+     "name": "离间",
+     "class": "normal",
+     "locked": false,
+     "desc": "出牌阶段限一次，你可以弃置一张牌令一名男性角色视为对另一名男性角色使用一张【决斗】（不能被【无懈可击】抵消）。"
+    }
+   ]
+  },
+  "sunshangxiang": {
+   "name": "孙尚香",
+   "kingdom": "WU",
+   "gender": "female",
+   "max_hp": 3,
+   "lord": false,
+   "skills": [
+    "xiaoji",
+    "jieyin"
+   ],
+   "skill_defs": [
+    {
+     "id": "xiaoji",
+     "name": "枭姬",
+     "class": "normal",
+     "locked": false,
+     "desc": "当你失去装备区里的一张牌后，你可以摸两张牌。"
+    },
+    {
+     "id": "jieyin",
+     "name": "结姻",
+     "class": "normal",
+     "locked": false,
+     "desc": "出牌阶段限一次，你可以弃置两张手牌，令你与一名已受伤的男性角色各回复1点体力。"
+    }
+   ]
+  },
+  "huaxiong": {
+   "name": "华雄",
+   "kingdom": "QUN",
+   "gender": "male",
+   "max_hp": 6,
+   "lord": false,
+   "skills": [
+    "yaowu"
+   ],
+   "skill_defs": [
+    {
+     "id": "yaowu",
+     "name": "耀武",
+     "class": "normal",
+     "locked": true,
+     "desc": "锁定技，当一名角色使用红色【杀】对你造成伤害时，其选择回复1点体力或摸一张牌。"
+    }
+   ]
+  },
+  "yuanzhu": {
+   "name": "标袁术",
+   "kingdom": "QUN",
+   "gender": "male",
+   "max_hp": 4,
+   "lord": false,
+   "skills": [
+    "wangzun",
+    "tongji"
+   ],
+   "skill_defs": [
+    {
+     "id": "wangzun",
+     "name": "妄尊",
+     "class": "normal",
+     "locked": false,
+     "desc": "主公的准备阶段，你可以摸一张牌，然后令其本回合手牌上限-1。"
+    },
+    {
+     "id": "tongji",
+     "name": "同疾",
+     "class": "normal",
+     "locked": true,
+     "desc": "锁定技，若你的手牌数大于体力值，攻击范围内包含你的其他角色使用【杀】不能指定除你外的角色为目标。"
+    }
+   ]
+  }
+ }
+}

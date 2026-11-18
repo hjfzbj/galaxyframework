@@ -1,0 +1,45 @@
+// Framework built-in protocol messages (section 4.6 of server_design.md).
+//
+// These proto definitions are framework core assets (section 4.6 protocol
+// management). Business layer must NOT modify field numbers, field types, or
+// delete fields. Adding new framework messages requires updating the spec.
+//
+// Message ID assignments (section 4.6):
+//   0x0001 Heartbeat           - idle keepalive (section 4.5)
+//   0x0002 VersionCheck        - first message after connect (section 4.7)
+//   0x0004 Logout              - client-initiated disconnect
+//
+// Generated C++ code goes to build/generated/ (section 9 Protobuf convention).
+syntax = "proto3";
+
+package galaxy.framework;
+
+option optimize_for = LITE_RUNTIME;
+
+// Heartbeat (message ID 0x0001). The server processes it silently: updates
+// last_active_time and does NOT send a response. The client may include its
+// monotonic timestamp for RTT estimation (section 4.5).
+message Heartbeat {
+    int64 client_time = 1;
+}
+
+// Version check request (message ID 0x0002). Must be the first business
+// message after connection establishment. The framework calls the
+// onVersionCheck hook with client_version; true passes the handshake, false
+// returns an error and disconnects (section 4.7).
+message VersionCheckRequest {
+    string client_version = 1;
+}
+
+// Version check response. Sent back to the client with the result of the
+// onVersionCheck hook (section 4.7).
+message VersionCheckResponse {
+    bool success = 1;
+    int32 error_code = 2;
+    string message = 3;
+}
+
+// Logout (message ID 0x0004). Client-initiated graceful disconnect.
+message Logout {
+    int32 reason = 1;
+}

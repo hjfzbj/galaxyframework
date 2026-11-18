@@ -1,0 +1,30 @@
+{
+  // ★配合关系库（方案书 9.4）——权威副本位于 sgs_core/data/，
+  //   运行时副本为 config/ai_cooperation.json（部署时复制）。
+  //
+  // 结构：key = 发动方 hero_id → 规则数组 [{ when, prefer }]
+  //   · when  ：引擎预置谓词，**禁止在文件里写表达式**
+  //             always / ally_has:<hero_id> / enemy_has:<hero_id> /
+  //             ally_hp_below:<n> / self_hand_above:<n>
+  //   · prefer：由各技能的 EffectFn 解释，**未登记的 prefer 一律忽略并记 WARN**
+  //             （不允许因配置写错导致决策异常）
+  // ★加载口径（9.4）：文件缺失或 JSON 非法 → 空表 + ERROR 日志，
+  //   **不阻断启动**（AI 退化为纯效用评分，仍可正常对局）。
+
+  // 【仁德】分牌偏好：按同阵营队友的武将能力定向给牌
+  "liubei": [
+    { "when": "ally_has:sunshangxiang", "prefer": "give_priority:equip" },
+    { "when": "ally_has:huangyueying",  "prefer": "give_priority:trick" },
+    { "when": "ally_has:huatuo",        "prefer": "give_priority:red_or_tao" }
+  ],
+
+  // 【遗计】分牌：优先给"友方最缺牌者"
+  "guojia": [
+    { "when": "always", "prefer": "yiji_target:least_cards_ally" }
+  ],
+
+  // 【青囊】目标：己方掉血最多且身份置信最高者
+  "huatuo": [
+    { "when": "always", "prefer": "qingnang_target:most_hp_lost_ally" }
+  ]
+}
