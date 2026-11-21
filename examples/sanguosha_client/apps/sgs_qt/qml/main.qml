@@ -38,6 +38,14 @@ Window {
     title: qsTr("三国杀")
     color: SgsTheme.color.bgBase
 
+    // ★11.4「窗口可最大化 / 全屏」：F11 / Alt+Enter 切换全屏（桌面游戏通行快捷键）。
+    //   最大化仍走系统标题栏；全屏只是同一套几何公式换一个视口，不做全屏专用布局（11.4.1）。
+    Shortcut {
+        sequences: ["F11", "Alt+Return", "Alt+Enter"]
+        onActivated: win.visibility = (win.visibility === Window.FullScreen)
+                                      ? Window.Windowed : Window.FullScreen
+    }
+
     // ---- 3.1 尺寸表驱动自适应：窗口缩放只改这一个因子（F-51）----
     function applyScale() {
         SgsTheme.scaleFactor = Layout.scaleFactor(width, height);
@@ -69,6 +77,25 @@ Window {
         if (!AppUi.pvePrefsLoaded) {
             AppUi.applyPveConfig(SgsPvePrefs.load());
             AppUi.pvePrefsLoaded = true;
+        }
+        // ★诊断开关 `--result-demo <normal|pve>`（11.1 / F-44 画面取证）：
+        //   注入一份**只读展示用**的结算数据（5 座位、积分、逃跑标记），让结算面板
+        //   在不打完真实对局的前提下也能被截图核对。它不写 GameClient、不发协议、
+        //   不改真实结算路径；真实数据链路仍由 gameOver(result) 分支承载（见下方 ⑤）。
+        if (typeof startupResultDemo !== "undefined"
+                && String(startupResultDemo).length > 0) {
+            AppUi.lastResult = ({
+                winner_side: 0,
+                results: [
+                    { seat: 0, role: 0, score_delta: 12,  fled: false },
+                    { seat: 1, role: 1, score_delta: 8,   fled: false },
+                    { seat: 2, role: 2, score_delta: -9,  fled: false },
+                    { seat: 3, role: 3, score_delta: -5,  fled: true  },
+                    { seat: 4, role: 2, score_delta: -7,  fled: false }
+                ]
+            });
+            AppUi.resultWinnerSide = 0;
+            AppUi.resultVisible = true;
         }
         // ★诊断开关 `--dialog <Name>`（只影响"先弹哪一个"）：取「模态是否完整落在窗口内」
         //   的画面证据用。默认空串 = 不自动弹任何对话框，完全按业务事件驱动。
@@ -172,6 +199,93 @@ Window {
     DialogLayer {
         anchors.fill: parent
         z: 50
+    }
+
+    // ======================= 3.9.4 / 11.3 语音字幕 =======================
+    // ★字幕只在 VOICE 播放且 subtitles.json 命中时出现；「设置 → 音频 → 语音字幕」
+    //   关闭后 SgsAudio.subtitle 恒为空串，本层自动隐藏（开关的唯一真源在 C++）。
+    property bool subtitleShowing: false
+    Timer {
+        id: subtitleTimer
+        interval: 3200
+        repeat: false
+        onTriggered: win.subtitleShowing = false
+    }
+    Connections {
+        target: SgsAudio
+        function onSubtitleChanged() {
+            if (SgsAudio.subtitlesEnabled && String(SgsAudio.subtitle).length > 0) {
+                win.subtitleShowing = true;
+                subtitleTimer.restart();
+            } else {
+                win.subtitleShowing = false;
+                subtitleTimer.stop();
+            }
+        }
+    }
+    Item {
+        id: subtitleLayer
+        objectName: "sgs.subtitle"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        // 抬到操作区上方，避免压住手牌 / 底部按钮
+        anchors.bottomMargin: Math.round(parent.height * 0.20)
+        width: Math.min(parent.width * 0.72, SgsTheme.size("tooltipMaxWidth") * 2.4)
+        height: subtitleText.implicitHeight + SgsTheme.size("gapSm") * 2
+        visible: win.subtitleShowing && SgsAudio.subtitlesEnabled
+                 && String(SgsAudio.subtitle).length > 0
+        z: 30
+
+        Rectangle {
+            anchors.fill: parent
+            radius: SgsTheme.radius.sm
+            color: SgsTheme.color.overlayDark
+            border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
+            border.color: SgsTheme.color.goldDim
+        }
+        Text {
+            id: subtitleText
+            // 只锚左右 + 垂直居中，宽度显式给定：避免「height ← implicitHeight ← 宽度 ←
+            // anchors.fill ← height」的绑定环（文本换行时 Qt 会报 binding loop）。
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: SgsTheme.size("gapSm")
+            anchors.rightMargin: SgsTheme.size("gapSm")
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: SgsAudio.subtitlesEnabled ? String(SgsAudio.subtitle) : ""
+            color: SgsTheme.color.textMain
+            font.pixelSize: SgsTheme.font.body
+        }
+    }
+
+    // ======================= 11.4 最小可用尺寸提示 =======================
+    // ★窗口本身已用 minimumWidth/Height 钳制到 1024×640；本提示覆盖"平台/小屏
+    //   强制给出更小内容区"的兜底场景（正常桌面上不会出现）。
+    Rectangle {
+        objectName: "sgs.minSizeHint"
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: SgsTheme.size("gapMd")
+        width: minSizeText.implicitWidth + SgsTheme.size("gapLg")
+        height: minSizeText.implicitHeight + SgsTheme.size("gapSm")
+        radius: SgsTheme.radius.sm
+        color: SgsTheme.color.overlayDark
+        border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
+        border.color: SgsTheme.color.semanticWarning
+        // 窗口被钳制在最小值时本条不可达；小屏（物理分辨率不足）才需要提示
+        visible: win.width < Layout.MIN_W || win.height < Layout.MIN_H
+                 || Screen.width < Layout.MIN_W || Screen.height < Layout.MIN_H
+        z: 38
+
+        Text {
+            id: minSizeText
+            anchors.centerIn: parent
+            text: "窗口小于最小可用尺寸 1024×640，部分内容可能被截断"
+            color: SgsTheme.color.semanticWarning
+            font.pixelSize: SgsTheme.font.caption
+        }
     }
 
     // ======================= 状态机（4.3 生命周期） =======================

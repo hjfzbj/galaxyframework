@@ -6,22 +6,33 @@
 //   ② 把 GameClient / SgsThemeStore / SgsAudioProvider 暴露给 QML
 //   ③ 注册 image://sgs 图片提供者（3.4 唯一入口）与 QML 单例模块
 //   ④ 加载 main.qml
+#include <QCoreApplication>
+#include <QDir>
 #include <QGuiApplication>
+#include <QHash>
 #include <QIcon>
 #include <QImage>
 #include <QList>
 #include <QObject>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QSet>
+#include <QSettings>
 #include <QSize>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QTextStream>
 #include <QTimer>
 #include <QVariant>
+#include <QVariantList>
 #include <QtQml>
 
 #include <cstdio>
@@ -33,6 +44,7 @@
 #include "config/SgsPvePrefs.h"
 #include "config/SgsReplayCatalog.h"
 #include "config/SgsServerConfig.h"
+#include "fonts/SgsFonts.h"
 #include "game_client.h"
 #include "theme/SgsThemeStore.h"
 #include "clock/SgsMonotonicClock.h"
@@ -69,6 +81,34 @@ void sgsMessageHandler(QtMsgType type, const QMessageLogContext& ctx, const QStr
     if (type == QtFatalMsg) std::abort();
 }
 
+// ★第 13 章 `--dump-text`：递归收集可见 Text 的文案，输出 `text.i=...`。
+//   存在的理由：EXP-02/04/07 的判据是「入口/中文名出现或不出现」，必须能机器判定，
+//   而不是只截一张图让人"看着像"。
+void dumpQuickTexts(QQuickItem* it, int& n) {
+    if (it == nullptr) return;
+    if (it->isVisible()
+        && QString::fromLatin1(it->metaObject()->className()).contains(QLatin1String("QQuickText"))) {
+        const QString t = it->property("text").toString();
+        if (!t.isEmpty()) {
+            std::printf("text.%d=%s\n", n++, t.toUtf8().constData());
+        }
+    }
+    const QList<QQuickItem*> kids = it->childItems();
+    for (QQuickItem* c : kids) dumpQuickTexts(c, n);
+}
+
+// ★按 objectName 在**视觉树**里找元件：QML 的 Item 之间不保证有 QObject 父子关系
+//   （QObject::findChild 找不到，实测 childItems() 才是可靠路径）。
+QQuickItem* findItemByName(QQuickItem* root, const QString& name) {
+    if (root == nullptr) return nullptr;
+    if (root->objectName() == name) return root;
+    const QList<QQuickItem*> kids = root->childItems();
+    for (QQuickItem* c : kids) {
+        if (QQuickItem* hit = findItemByName(c, name)) return hit;
+    }
+    return nullptr;
+}
+
 // ★G-07：GUI 进程必须自行加载规则数据。
 //   原状：load_hero_db/load_card_db 只在 sgs_headless/main.cpp 调用，
 //   GUI 进程从不加载 → 牌名/花色/武将中文名全为空（模型 normalize 取不到 spec）。
@@ -84,6 +124,101 @@ bool loadGameDataOrWarn(ClientT* client) {
     qCritical().noquote() << QStringLiteral("[sgs_qt] 请设置 SGS_DATA_DIR，或把 data/ 放在可执行文件旁。");
     return false;
 }
+
+// ★《UI 方案书》11.4 / 总体方案书 2.6.5：渲染后端自动降级（弱显卡 → CPU 软件渲染）。
+//   为什么必须由应用自己做，而不是写死在启动脚本里：
+//     · 有可用 OpenGL 的机器应走硬件加速（默认路径）；
+//     · 远程桌面 / 虚拟机 / 无显卡驱动的机器上 WGL 与 ANGLE 都可能不可用，
+//       Qt Quick 会在建窗时"创建 OpenGL 上下文失败"并直接黑屏或挂起（本机实测）；
+//     · 只有"先探测、再决定"才能同时满足两类机器，且用户零配置。
+//   手动覆盖：SGS_RENDER_BACKEND=opengl|software|auto（默认 auto；未知值按 auto 处理）。
+struct SgsRenderDecision {
+    QString requested  = QStringLiteral("auto");
+    bool    glProbeOk  = false;
+    QString glVersion;
+    QString glVendor;
+    QString glRenderer;
+    QString backend    = QStringLiteral("software");
+    QString reason;
+};
+
+// 探测桌面 OpenGL 是否**真的能用于 Qt Quick**（不是"文件存在"就算数）：
+//   ① QOpenGLContext 能否创建（缺 WGL/EGL、驱动缺失时失败）；
+//   ② 离屏表面能否 makeCurrent（部分远程桌面会话在这一步失败）；
+//   ③ GL 版本 ≥ 2.0（Qt Quick 的硬性下限；GDI Generic 只有 1.1，必然无法渲染）。
+// 探测过程会打印 Qt 的 benign 警告（Failed to load libEGL 等），验收脚本已将其列为白名单。
+bool probeOpenGL(QString* version, QString* vendor, QString* renderer) {
+    QOpenGLContext ctx;
+    if (!ctx.create()) return false;
+
+    QOffscreenSurface surface;
+    surface.setFormat(ctx.format());
+    surface.create();
+    if (!surface.isValid()) return false;
+    if (!ctx.makeCurrent(&surface)) return false;
+
+    const QSurfaceFormat fmt = ctx.format();
+    *version = QStringLiteral("%1.%2").arg(fmt.majorVersion()).arg(fmt.minorVersion());
+    if (QOpenGLFunctions* gl = ctx.functions()) {
+        gl->initializeOpenGLFunctions();
+        const auto glString = [gl](GLenum name) -> QString {
+            const GLubyte* raw = gl->glGetString(name);
+            return raw != nullptr
+                       ? QString::fromLatin1(reinterpret_cast<const char*>(raw))
+                       : QString();
+        };
+        *vendor = glString(GL_VENDOR);
+        *renderer = glString(GL_RENDERER);
+    }
+
+    ctx.doneCurrent();
+    surface.destroy();
+
+    const bool versionOk = fmt.majorVersion() >= 2;
+    const bool gdiGeneric = renderer->contains(QLatin1String("GDI Generic"), Qt::CaseInsensitive);
+    return versionOk && !gdiGeneric;
+}
+
+SgsRenderDecision decideRenderBackend() {
+    SgsRenderDecision d;
+    const QString env =
+        QString::fromLatin1(qgetenv("SGS_RENDER_BACKEND")).trimmed().toLower();
+    if (!env.isEmpty()) d.requested = env;
+
+    // 用户显式要求软件渲染：不必探测，直接锁定（诊断/兼容兜底入口）。
+    if (d.requested == QLatin1String("software")) {
+        d.backend = QStringLiteral("software");
+        d.reason = QStringLiteral("requested-software");
+        return d;
+    }
+    // 兼容既有的 Qt 约定：外部已用 QT_QUICK_BACKEND=software 明确要求软件渲染时，
+    // auto 模式不再探测（既尊重外部覆盖，也避免无谓的 GL 告警干扰旧验收脚本）。
+    if (d.requested == QLatin1String("auto")
+        && QString::fromLatin1(qgetenv("QT_QUICK_BACKEND")).trimmed().toLower()
+               == QLatin1String("software")) {
+        d.backend = QStringLiteral("software");
+        d.reason = QStringLiteral("qt-backend-software");
+        return d;
+    }
+
+    const bool wantOpengl = (d.requested == QLatin1String("opengl"));
+    const bool autoMode = (d.requested == QLatin1String("auto"));
+
+    d.glProbeOk = probeOpenGL(&d.glVersion, &d.glVendor, &d.glRenderer);
+    if (d.glProbeOk) {
+        d.backend = QStringLiteral("opengl");
+        d.reason = wantOpengl ? QStringLiteral("requested-opengl")
+                              : QStringLiteral("auto-opengl");
+        return d;
+    }
+
+    // ★降级：OpenGL 不可用时绝不硬撑（硬撑的后果是黑屏/挂起），一律回退软件渲染。
+    d.backend = QStringLiteral("software");
+    if (wantOpengl) d.reason = QStringLiteral("requested-opengl-unavailable");
+    else if (autoMode) d.reason = QStringLiteral("auto-fallback");
+    else d.reason = QStringLiteral("invalid-requested-fallback");
+    return d;
+}
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -92,13 +227,66 @@ int main(int argc, char* argv[]) {
     //   四区公式按物理像素算导致比例失真（V3-22）。
     QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+    // ★11.4：125% / 150% 不做四舍五入，保证"系统缩放 × 根缩放"只有一个因子
+    //   （四舍五入会让 1.5 → 2.0，四区公式和字号一起被放大）。
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
+        Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
     // ★验收通道：所有 QML / Qt 日志改道 stdout（见 sgsMessageHandler 注释）
     qInstallMessageHandler(&sgsMessageHandler);
 
     QGuiApplication app(argc, argv);
+#ifdef SGS_REPLAY_VIEWER
+    // ★第 12 章 F-49：同一份 main.cpp 编译出的独立录像查看器。
+    app.setApplicationName(QStringLiteral("三国杀录像查看器"));
+#else
     app.setApplicationName(QStringLiteral("三国杀"));
+#endif
     app.setOrganizationName(QStringLiteral("sanguosha"));
+
+    // ★11.4：渲染后端必须在**任何 QQuickWindow 建窗之前**决定。
+    //   可用 OpenGL → 显式锁定 opengl（硬件加速）；不可用 → software（CPU 光栅）。
+    //   ★显式锁定而不是"留空让 Qt 自动选"：Qt 的自动选择在建窗失败时只会打警告并
+    //     直接退出/黑屏，不会自己退到软件后端；这里把决策提前到进程早期才可靠。
+    const SgsRenderDecision renderDecision = decideRenderBackend();
+    QQuickWindow::setSceneGraphBackend(
+        renderDecision.backend == QLatin1String("software")
+            ? QStringLiteral("software")
+            : QStringLiteral("opengl"));
+
+    // ★诊断开关 `--dump-render`：打印渲染后端决策与 OpenGL 探测结果后退出（不建窗口）。
+    //   存在的理由：11.4「弱显卡回退软件渲染」是环境相关的，验收脚本必须能读出
+    //   "本机探测到什么、最终用了什么、为什么"，而不是靠截图是否黑屏去猜。
+    if (QCoreApplication::arguments().contains(QStringLiteral("--dump-render"))) {
+        std::printf("render.requested=%s\n", renderDecision.requested.toUtf8().constData());
+        std::printf("render.opengl=%d\n", renderDecision.glProbeOk ? 1 : 0);
+        std::printf("render.gl.version=%s\n", renderDecision.glVersion.toUtf8().constData());
+        std::printf("render.gl.vendor=%s\n", renderDecision.glVendor.toUtf8().constData());
+        std::printf("render.gl.renderer=%s\n", renderDecision.glRenderer.toUtf8().constData());
+        std::printf("render.backend=%s\n", renderDecision.backend.toUtf8().constData());
+        std::printf("render.reason=%s\n", renderDecision.reason.toUtf8().constData());
+        std::printf("render.ok=1\n");
+        std::fflush(stdout);
+        return 0;
+    }
+
+    // ★11.4：中文优先内嵌字体，缺失回落系统字体。必须在 QML 建树前完成，
+    //   否则首批 Text 已按平台默认字体完成布局，再换字体会整体重排。
+    const SgsFonts::Report fontReport = SgsFonts::install(&app);
+
+    // ★诊断开关 `--dump-fonts`：打印字体查找目录 / 已装载家族 / 首选家族与中文字形能力。
+    //   V11-6「无中文字体环境下仍显示可读文本」只能靠"实际选到了哪个家族"取证。
+    if (QCoreApplication::arguments().contains(QStringLiteral("--dump-fonts"))) {
+        std::printf("fonts.dirs=%s\n", fontReport.dirs.join(QLatin1Char(';')).toUtf8().constData());
+        std::printf("fonts.files=%d\n", fontReport.files);
+        std::printf("fonts.loaded=%s\n",
+                    fontReport.loadedFamilies.join(QLatin1Char(',')).toUtf8().constData());
+        std::printf("fonts.chosen=%s\n", fontReport.chosenFamily.toUtf8().constData());
+        std::printf("fonts.cjk=%d\n", fontReport.cjk ? 1 : 0);
+        std::printf("fonts.ok=%d\n", fontReport.cjk ? 1 : 0);
+        std::fflush(stdout);
+        return fontReport.cjk ? 0 : 1;
+    }
 
     // ★业务层与 QML 的唯一接触面：只暴露属性/信号/Q_INVOKABLE，不暴露 sgs_core
     //   ★4.2 编译期换桩：**变量名与上下文属性名保持不变**（都是 gameClient），
@@ -111,25 +299,330 @@ int main(int argc, char* argv[]) {
     // ★栈上对象归 C++ 所有，禁止 QML 引擎二次释放（方案书 12.4.1）
     QQmlEngine::setObjectOwnership(&client, QQmlEngine::CppOwnership);
 
-#ifdef SGS_QT_USE_MOCK
-    // ★第 8 章人工取证开关（**仅 Mock 构建**，正式 Release 不存在这些分支）：
-    //   --mock-pve N   起一局 N 人本地假对局（不发协议、不连服务端）
-    //   演示场景另由环境变量驱动（不新增任何公共 API，保 Mock 契约与真客户端对等）：
-    //     SGS_MOCK_DEMO=full  满装备 + 判定区 + 五种状态标记 + 弃牌阶段 Ask
-    //     SGS_MOCK_HAND=N     本人手牌张数 0…20
-    //   用途：M8-2 / M8-4 / M8-5 / M8-9 / M8-12 要求的状态真实对局几乎凑不齐，
-    //   用本地假态把画面钉住才能逐像素核对叠层归位。只读检查，不改业务。
-    {
-        const QStringList margs = QCoreApplication::arguments();
-        const int pvi = margs.indexOf(QStringLiteral("--mock-pve"));
-        if (pvi >= 0 && pvi + 1 < margs.size())
-            client.createPveSession(margs.at(pvi + 1).toInt(), 0);
+    // ★第 13 章 EXP-09 取证：`--dump-contract` 逐条打印元对象契约（属性 / 信号 / 可调用），
+    //   两种构建各跑一次，脚本对集合做差集断言（Mock 必须覆盖 GameClient 全部条目）。
+    if (QCoreApplication::arguments().contains(QStringLiteral("--dump-contract"))) {
+        const QMetaObject* mo = client.metaObject();
+        std::printf("contract.class=%s\n", mo->className());
+        int pc = 0;
+        for (int i = mo->propertyOffset(); i < mo->propertyCount(); ++i)
+            std::printf("contract.property.%d=%s\n", pc++,
+                        mo->property(i).name());
+        int sc = 0, mc = 0;
+        for (int i = mo->methodOffset(); i < mo->methodCount(); ++i) {
+            const QMetaMethod m = mo->method(i);
+            if (m.methodType() == QMetaMethod::Signal) {
+                std::printf("contract.signal.%d=%s\n", sc++,
+                            m.methodSignature().constData());
+            } else {
+                std::printf("contract.method.%d=%s\n", mc++,
+                            m.methodSignature().constData());
+            }
+        }
+        std::printf("contract.properties=%d\n", pc);
+        std::printf("contract.signals=%d\n", sc);
+        std::printf("contract.methods=%d\n", mc);
+        std::printf("contract.ok=1\n");
+        std::fflush(stdout);
+        return 0;
     }
-#endif
 
     // ★G-07：加载规则数据必须在 QML 建树之前完成，否则首批绑定的牌名/武将名为空。
     const bool dataOk = loadGameDataOrWarn(&client);
     // 数据缺失不阻断启动：界面以占位显示（V2-7 要求"明确错误提示 + 占位显示，不崩溃"）。
+
+#ifdef SGS_QT_USE_MOCK
+    // ★第 8 章人工取证开关（**仅 Mock 构建**，正式 Release 不存在这些分支）：
+    //   --mock-pve N   起一局 N 人本地假对局（不发协议、不连服务端）
+    //   --mock-hero <seat>:<hero>  钉住该座位的武将 id（EXP-04 界限突破取证）
+    //   演示场景另由环境变量驱动（不新增任何公共 API，保 Mock 契约与真客户端对等）：
+    //     SGS_MOCK_DEMO=full  满装备 + 判定区 + 五种状态标记 + 弃牌阶段 Ask
+    //     SGS_MOCK_HAND=N     本人手牌张数 0…20
+    //   ★第 13 章：本块必须**在数据加载之后**执行 —— extras（数据目录新增的
+    //     heroes_*.json / cards_*.json）装载后，注入的武将/卡牌才有名字与类型。
+    {
+        const QStringList margs = QCoreApplication::arguments();
+        // ★构造函数早于数据加载：若用数据目录新增卡钉手牌/装备/判定区，
+        //   必须等 extras 装载完成后重建一次假模型，否则名称/类型回落成 code。
+        if (qEnvironmentVariableIsSet("SGS_MOCK_HAND_CARDS")
+            || qEnvironmentVariableIsSet("SGS_MOCK_EQUIPS")
+            || qEnvironmentVariableIsSet("SGS_MOCK_JUDGES"))
+            client.resetMock();
+        QString dbgHero;
+        int dbgSeat = -1;
+        const int mhi = margs.indexOf(QStringLiteral("--mock-hero"));
+        if (mhi >= 0 && mhi + 1 < margs.size()) {
+            const QString spec = margs.at(mhi + 1);
+            const int colon = spec.indexOf(QLatin1Char(':'));
+            if (colon > 0) {
+                dbgSeat = spec.left(colon).toInt();
+                dbgHero = spec.mid(colon + 1);
+            }
+        }
+        const int pvi = margs.indexOf(QStringLiteral("--mock-pve"));
+        if (pvi >= 0 && pvi + 1 < margs.size())
+            client.createPveSession(margs.at(pvi + 1).toInt(), 0, 0, dbgHero, dbgSeat);
+        // ★EXP-05 取证：Mock 的应答日志改道 stdout（`mocklog=` 前缀），
+        //   验收脚本据此确认 submit() 真的走到了 answerAsk，而不是"点了没报错"。
+        QObject::connect(&client, &MockGameClient::logLine, [](const QString& s) {
+            std::printf("mocklog=%s\n", s.toUtf8().constData());
+            std::fflush(stdout);
+        });
+    }
+#endif
+
+    // ★第 13 章诊断开关（只读，不建窗口、不发协议），输出键供 L2 脚本硬断言：
+    //   --dump-modes          模式清单（getModeInfo 回执）+ 每个模式的 seatOptions
+    //   --dump-hero-catalog   武将目录（含数据目录新增包）
+    //   --dump-card-db [A,B]  卡牌描述可见性（tooltip 有描述 / 降级只显牌名）
+    //   --dump-hand/equips/judges  对局模型中的手牌 / 装备槽 / 判定区行
+    {
+        const QStringList args = QCoreApplication::arguments();
+        const bool wantModes = args.contains(QStringLiteral("--dump-modes"));
+        const bool wantHeroes = args.contains(QStringLiteral("--dump-hero-catalog"));
+        const bool wantCards = args.contains(QStringLiteral("--dump-card-db"));
+        const bool wantHand = args.contains(QStringLiteral("--dump-hand"));
+        const bool wantEquips = args.contains(QStringLiteral("--dump-equips"));
+        const bool wantJudges = args.contains(QStringLiteral("--dump-judges"));
+        const bool wantSeats = args.contains(QStringLiteral("--dump-seats"));
+        if (wantModes || wantHeroes || wantCards || wantHand || wantEquips || wantJudges
+            || wantSeats) {
+            if (wantModes) {
+#ifdef SGS_QT_USE_MOCK
+                QVariantList modes;
+                QMetaObject::Connection c =
+                    QObject::connect(&client, &MockGameClient::modeInfoReceived,
+                                     [&modes](bool, int, QVariantList list) { modes = list; });
+                client.getModeInfo();
+                QObject::disconnect(c);
+                SgsModeUiPolicy pol;
+                pol.setModeInfo(modes);
+                int i = 0;
+                for (const QVariant& v : modes) {
+                    const QVariantMap m = v.toMap();
+                    const QString mid = m.value(QStringLiteral("mode_id")).toString();
+                    std::printf("mode.%d=%s|%s|%d|%d\n", i++,
+                                mid.toUtf8().constData(),
+                                m.value(QStringLiteral("display_name")).toString().toUtf8().constData(),
+                                m.value(QStringLiteral("min_seats")).toInt(),
+                                m.value(QStringLiteral("max_seats")).toInt());
+                    QStringList seats;
+                    for (const QVariant& s : pol.seatOptions(mid))
+                        seats << QString::number(s.toInt());
+                    std::printf("seats.%s=%s\n", mid.toUtf8().constData(),
+                                seats.join(QLatin1Char(',')).toUtf8().constData());
+                }
+                std::printf("modes.count=%d\n", int(modes.size()));
+                std::printf("modes.ok=1\n");
+#else
+                std::printf("modes.ok=0\n");
+                std::printf("modes.note=only available in mock build\n");
+#endif
+            }
+            if (wantHeroes) {
+                const QVariantList cat = client.heroCatalog();
+                int i = 0;
+                for (const QVariant& v : cat) {
+                    const QVariantMap h = v.toMap();
+                    std::printf("hero.%d=%s|%s|%s|%s|%d|%d\n", i++,
+                                h.value(QStringLiteral("id")).toString().toUtf8().constData(),
+                                h.value(QStringLiteral("name")).toString().toUtf8().constData(),
+                                h.value(QStringLiteral("kingdomName")).toString().toUtf8().constData(),
+                                h.value(QStringLiteral("pack")).toString().toUtf8().constData(),
+                                h.value(QStringLiteral("maxHp")).toInt(),
+                                int(client.heroSkills(
+                                        h.value(QStringLiteral("id")).toString()).size()));
+                }
+                std::printf("heroCatalog.count=%d\n", int(cat.size()));
+                std::printf("heroCatalog.ok=1\n");
+            }
+            if (wantCards) {
+                // 用法：--dump-card-db NEW_CARD_A,NEW_CARD_B（脚本传入 fixture 的新 code）
+                QStringList codes;
+                const int ci = args.indexOf(QStringLiteral("--dump-card-db"));
+                if (ci >= 0 && ci + 1 < args.size()
+                    && !args.at(ci + 1).startsWith(QLatin1String("--")))
+                    codes = args.at(ci + 1).split(QLatin1Char(','), Qt::SkipEmptyParts);
+                int i = 0;
+                for (const QString& code : codes) {
+                    const QString c = code.trimmed();
+                    const QString desc = client.cardDesc(c);
+                    std::printf("card.%d=%s|%s\n", i++, c.toUtf8().constData(),
+                                desc.toUtf8().constData());
+                    std::printf("card.%s.has_desc=%d\n", c.toUtf8().constData(),
+                                desc.isEmpty() ? 0 : 1);
+                }
+                std::printf("cardDb.requested=%d\n", int(codes.size()));
+                std::printf("cardDb.ok=1\n");
+            }
+            if (wantHand) {
+                const QVariantList cards =
+                    client.handCards() ? client.handCards()->cards() : QVariantList();
+                int i = 0;
+                for (const QVariant& v : cards) {
+                    const QVariantMap c = v.toMap();
+                    std::printf("hand.%d=%s|%s|%s|%d|%d\n", i++,
+                                c.value(QStringLiteral("code")).toString().toUtf8().constData(),
+                                c.value(QStringLiteral("nameCn")).toString().toUtf8().constData(),
+                                c.value(QStringLiteral("type")).toString().toUtf8().constData(),
+                                c.value(QStringLiteral("type")).toInt(),
+                                c.value(QStringLiteral("cardType")).toInt());
+                }
+                std::printf("hand.count=%d\n", int(cards.size()));
+                std::printf("hand.ok=1\n");
+            }
+            if (wantEquips || wantJudges) {
+                const QVariantMap self = client.players() ? client.players()->playerAt(0)
+                                                          : QVariantMap();
+                if (wantEquips) {
+                    const QVariantList eq = self.value(QStringLiteral("equipSlots")).toList();
+                    int i = 0;
+                    for (const QVariant& v : eq) {
+                        const QVariantMap m = v.toMap();
+                        std::printf("equip.%d=%s|%s|%d|%d|%s\n", i++,
+                                    m.value(QStringLiteral("code")).toString().toUtf8().constData(),
+                                    m.value(QStringLiteral("nameCn")).toString().toUtf8().constData(),
+                                    m.value(QStringLiteral("type")).toInt(),
+                                    m.value(QStringLiteral("range")).toInt(),
+                                    m.value(QStringLiteral("slotLabel")).toString().toUtf8().constData());
+                    }
+                    std::printf("equip.count=%d\n", int(eq.size()));
+                    std::printf("equip.ok=1\n");
+                }
+                if (wantJudges) {
+                    const QVariantList jd = self.value(QStringLiteral("judgeArea")).toList();
+                    int i = 0;
+                    for (const QVariant& v : jd) {
+                        const QVariantMap m = v.toMap();
+                        std::printf("judge.%d=%s|%s|%d\n", i++,
+                                    m.value(QStringLiteral("code")).toString().toUtf8().constData(),
+                                    m.value(QStringLiteral("nameCn")).toString().toUtf8().constData(),
+                                    m.value(QStringLiteral("type")).toInt());
+                    }
+                    std::printf("judge.count=%d\n", int(jd.size()));
+                    std::printf("judge.ok=1\n");
+                }
+            }
+            if (wantSeats) {
+                const QVariantList seats =
+                    client.players() ? client.players()->players() : QVariantList();
+                for (const QVariant& v : seats) {
+                    const QVariantMap s = v.toMap();
+                    std::printf("seat.%d=%s|%s|%d|%d|%d\n",
+                                s.value(QStringLiteral("seat")).toInt(),
+                                s.value(QStringLiteral("heroId")).toString().toUtf8().constData(),
+                                s.value(QStringLiteral("heroName")).toString().toUtf8().constData(),
+                                s.value(QStringLiteral("kingdom")).toInt(),
+                                s.value(QStringLiteral("hp")).toInt(),
+                                s.value(QStringLiteral("maxHp")).toInt());
+                }
+                std::printf("seat.count=%d\n", int(seats.size()));
+                std::printf("seat.ok=1\n");
+            }
+            std::fflush(stdout);
+            return 0;
+        }
+    }
+
+#ifdef SGS_REPLAY_VIEWER
+    // ★第 12 章验收通道 `--replay-dump`：不建窗口、不进 QML，直接驱动 GameClient
+    //   的回放 API 逐帧对拍。它走的是与查看器 UI **完全相同**的 C++ 路径
+    //   （openReplay / replayStep / replaySeekTurn / exportReplayJson），
+    //   因此此处 PASS 才能代表查看器的回放正确性，而不是另写一套解析蒙混过关。
+    //   输出键（脚本据此判定，禁止只看退出码）：
+    //     replay.frames/mismatch/first_bad/turns/seek.total/seek.bad/export/result
+    if (QCoreApplication::arguments().contains(QStringLiteral("--replay-dump"))) {
+        const QStringList args = QCoreApplication::arguments();
+        const int di = args.indexOf(QStringLiteral("--replay-dump"));
+        QString file;
+        const int ri = args.indexOf(QStringLiteral("--replay"));
+        if (ri >= 0 && ri + 1 < args.size()) file = args.at(ri + 1);
+        if (file.isEmpty() && di + 1 < args.size()
+            && !args.at(di + 1).startsWith(QLatin1String("--")))
+            file = args.at(di + 1);
+
+        if (file.isEmpty()) {
+            std::printf("replay.error=missing --replay <file>\n");
+            std::printf("replay.result=error\n");
+            std::fflush(stdout);
+            return 1;
+        }
+
+        if (!client.openReplay(file)) {
+            std::printf("replay.frames=0\n");
+            std::printf("replay.mismatch=0\n");
+            std::printf("replay.first_bad=-1\n");
+            std::printf("replay.turns=0\n");
+            std::printf("replay.seek.total=0\n");
+            std::printf("replay.seek.bad=0\n");
+            std::printf("replay.error_code=%d\n", client.replayErrorCode());
+            std::printf("replay.error=%s\n", client.replayError().toUtf8().constData());
+            std::printf("replay.result=error\n");
+            std::fflush(stdout);
+            // 3=版本门禁（必须先于 CRC 报出） / 2=CRC / 1=其它（含空录像）
+            return client.replayErrorCode() == 3 ? 3
+                                                 : (client.replayErrorCode() == 2 ? 2 : 1);
+        }
+
+        const QVariantList turns = client.replayTurns();
+        QSet<int> turnFrames;
+        for (const QVariant& v : turns)
+            turnFrames.insert(v.toMap().value(QStringLiteral("frame"), -1).toInt());
+
+        // 顺序播放一遍，记录每个回合计所在帧的 fp（作为跳转一致性的基准）。
+        QHash<int, quint64> turnFp;
+        while (!client.replayFinished() && client.replayErrorCode() == 0) {
+            const int before = client.replayFrameIndex();
+            client.replayStep(1);
+            if (client.replayFrameIndex() == before) break;   // 到末尾或已中止
+            if (turnFrames.contains(client.replayFrameIndex()))
+                turnFp.insert(client.replayFrameIndex(), client.lastStateFp());
+        }
+
+        // 跳转一致性：先正序、再逆序（逆序必然触发"回退重建 + 从头静默重放"）。
+        int seekTotal = 0, seekBad = 0;
+        if (client.replayErrorCode() == 0 && !turns.isEmpty()) {
+            const auto doSeek = [&](int k) {
+                const int frame = turns.at(k).toMap().value(QStringLiteral("frame"), -1).toInt();
+                client.replaySeekTurn(k);
+                ++seekTotal;
+                const quint64 want = turnFp.value(frame, 0);
+                if (want != 0 && client.lastStateFp() != want) ++seekBad;
+            };
+            for (int k = 0; k < turns.size(); ++k) doSeek(k);
+            for (int k = turns.size() - 1; k >= 0; --k) doSeek(k);
+        }
+
+        const int ei = args.indexOf(QStringLiteral("--replay-export"));
+        if (ei >= 0) {
+            QString out;
+            if (ei + 1 < args.size() && !args.at(ei + 1).startsWith(QLatin1String("--")))
+                out = args.at(ei + 1);
+            const QString written = client.exportReplayJson(out);
+            std::printf("replay.export=%s\n", written.isEmpty() ? "fail" : "ok");
+            std::printf("replay.export.path=%s\n", written.toUtf8().constData());
+        }
+
+        std::printf("replay.frames=%d\n", client.replayFrameCount());
+        std::printf("replay.mismatch=%d\n", client.replayMismatchCount());
+        std::printf("replay.first_bad=%d\n", client.replayFirstBadFrame());
+        std::printf("replay.turns=%d\n", turns.size());
+        std::printf("replay.seek.total=%d\n", seekTotal);
+        std::printf("replay.seek.bad=%d\n", seekBad);
+        if (client.replayErrorCode() != 0) {
+            std::printf("replay.error_code=%d\n", client.replayErrorCode());
+            std::printf("replay.error=%s\n", client.replayError().toUtf8().constData());
+        }
+        const bool ok = client.replayFrameCount() > 0
+                        && client.replayMismatchCount() == 0
+                        && client.replayErrorCode() == 0
+                        && seekBad == 0;
+        std::printf("replay.result=%s\n", ok ? "ok" : "error");
+        std::fflush(stdout);
+        return ok ? 0 : 1;
+    }
+#endif
+
 
     // ★3.1 / 3.8.7：主题包加载器。读 qrc 基线 + SGS_ART_DIR 覆盖，逐令牌回落。
     SgsThemeStore themeStore;
@@ -141,8 +634,24 @@ int main(int argc, char* argv[]) {
     QQmlEngine::setObjectOwnership(&monotonicClock, QQmlEngine::CppOwnership);
 
     // ★3.9：唯一播放入口。三层兜底，零音频文件也能跑完整一局。
+    // ★11.5 V11-9：自检前把 QSettings 切到临时目录，避免诊断开关写用户真实偏好（注册表）。
+    if (QCoreApplication::arguments().contains(QStringLiteral("--audio-self-test"))) {
+        const QString dir = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+                                .filePath(QStringLiteral("sgs_audio_selftest"));
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
+    }
     SgsAudioProvider audio;
     QQmlEngine::setObjectOwnership(&audio, QQmlEngine::CppOwnership);
+
+    // ★11.5 V11-9 诊断开关：音量 / 静音 / 字幕开关的持久化往返自检（不建窗口、不发协议）。
+    if (QCoreApplication::arguments().contains(QStringLiteral("--audio-self-test"))) {
+        const bool ok = audio.roundtripSelfTest();
+        std::printf("audio.roundtrip=%d\n", ok ? 1 : 0);
+        std::printf("audio.ok=%d\n", ok ? 1 : 0);
+        std::fflush(stdout);
+        return ok ? 0 : 1;
+    }
 
     // ★1.4 / 4.5.1 / 5.1：服务器列表。
     //   出厂基线 = 安装根 config/servers.json（只读副本，随安装更新，程序**不写**）；
@@ -472,7 +981,21 @@ int main(int argc, char* argv[]) {
         const QStringList args = QCoreApplication::arguments();
         const int pi = args.indexOf(QStringLiteral("--page"));
         if (pi >= 0 && pi + 1 < args.size()) forced = args.at(pi + 1);
+#ifdef SGS_REPLAY_VIEWER
+        // ★录像查看器只有一个页面：未显式指定 --page 时直接进回放页。
+        if (forced.isEmpty()) forced = QStringLiteral("pages/ReplayPage.qml");
+#endif
         engine.rootContext()->setContextProperty(QStringLiteral("startupPage"), forced);
+    }
+
+    // ★第 12 章 `--replay <file>`：把录像路径交给 ReplayPage，页面完成即打开。
+    //   查看器与正式客户端共用该开关（正式客户端也可从命令行直达回放）。
+    {
+        QString replayFile;
+        const QStringList args = QCoreApplication::arguments();
+        const int ri = args.indexOf(QStringLiteral("--replay"));
+        if (ri >= 0 && ri + 1 < args.size()) replayFile = args.at(ri + 1);
+        engine.rootContext()->setContextProperty(QStringLiteral("startupReplayFile"), replayFile);
     }
 
     // ★诊断开关 `--match-kind <pve|comingSoon>`：只用于把 MatchPage 钉到某一态取证据。
@@ -523,6 +1046,27 @@ int main(int argc, char* argv[]) {
         const int ti = args.indexOf(QStringLiteral("--settings-tab"));
         if (ti >= 0 && ti + 1 < args.size()) sid = args.at(ti + 1);
         engine.rootContext()->setContextProperty(QStringLiteral("startupSettingsTab"), sid);
+    }
+
+    // ★诊断开关 `--replay-ended`：把回放页钉到「回放结束」态（11.2 取证口）。
+    //   第 12 章帧源接入前，回放播完这一态无法自然到达；与 --settings-tab 同一性质：
+    //   只改"先看哪一态"，不发协议、不写业务状态。
+    {
+        const bool ended = QCoreApplication::arguments().contains(
+            QStringLiteral("--replay-ended"));
+        engine.rootContext()->setContextProperty(QStringLiteral("startupReplayEnded"), ended);
+    }
+
+    // ★诊断开关 `--result-demo <normal|pve>`（11.1 / F-44 画面取证）：
+    //   注入一份只读展示用的结算数据，让"胜负标题 / 逐座位身份 / 积分增减 / 自己高亮 /
+    //   PVE 隐藏积分"能在不打完真实对局的前提下被截图并量测。与 --seat-count / --dialog
+    //   同一性质：只改"先看哪一态"，不发协议、不写 GameClient、不参与真实结算路径。
+    {
+        QString demo;
+        const QStringList args = QCoreApplication::arguments();
+        const int ri = args.indexOf(QStringLiteral("--result-demo"));
+        if (ri >= 0 && ri + 1 < args.size()) demo = args.at(ri + 1);
+        engine.rootContext()->setContextProperty(QStringLiteral("startupResultDemo"), demo);
     }
 
     // ★诊断开关 `--picker-mode <pick|ban>`（#192）：把武将选择弹窗钉到「点将」或
@@ -778,6 +1322,7 @@ int main(int argc, char* argv[]) {
                 //   这里不去重（byName 用 objectName 做 key 会丢掉同名 Repeater 子项），
                 //   改按 childItems() 递归顺序收集，编号与 slot 顺序一致。
                 QList<QQuickItem*> seatCards, turnStrips, phaseLabels, timerBars, breathGaps;
+                QList<QQuickItem*> resultRows, resultScores;
                 std::function<void(QQuickItem*)> walk8 = [&](QQuickItem* it) {
                     if (it == nullptr) return;
                     const QString nm = it->objectName();
@@ -786,6 +1331,9 @@ int main(int argc, char* argv[]) {
                     else if (nm == QStringLiteral("sgs.phaseGlowLabel")) phaseLabels.append(it);
                     else if (nm == QStringLiteral("sgs.seatTimerBar")) timerBars.append(it);
                     else if (nm == QStringLiteral("sgs.breathGap")) breathGaps.append(it);
+                    else if (nm == QStringLiteral("sgs.result.row")) resultRows.append(it);
+                    else if (nm == QStringLiteral("sgs.result.score")
+                             && it->property("visible").toBool()) resultScores.append(it);
                     for (QQuickItem* c : it->childItems()) walk8(c);
                 };
                 walk8(rootItem);
@@ -804,6 +1352,9 @@ int main(int argc, char* argv[]) {
                 dump8("phaseGlow", phaseLabels);
                 dump8("timerBar", timerBars);
                 dump8("breathGap", breathGaps);
+                // ★11.1 取证：结算页逐座位行 / 积分列的数量与几何（PVE 下积分列必须为 0 个）。
+                dump8("resultRow", resultRows);
+                dump8("resultScore", resultScores);
 
                 const char* const names[] = {
                     "sgs.menuBar", "sgs.centerArea", "sgs.chatArea", "sgs.userArea",
@@ -885,10 +1436,22 @@ int main(int argc, char* argv[]) {
                                              qRound(cropRect.height() * dpr)));
                     }
                     const bool ok = !img.isNull() && img.save(path);
+                    // ★11.4 取证：截图必须同时报告"这一帧实际由哪个渲染 API 画出来的"。
+                    //   只看 render.backend（我们的决策）不够——决策与 Qt 实际启用是两回事，
+                    //   验收脚本要用这两个字段互相印证，避免"声明降级但实际仍在硬撑"的假绿。
+                    const int api = win->rendererInterface() != nullptr
+                                        ? int(win->rendererInterface()->graphicsApi())
+                                        : int(QSGRendererInterface::Unknown);
+                    const char* apiName = "other";
+                    if (api == int(QSGRendererInterface::Software)) apiName = "software";
+                    else if (api == int(QSGRendererInterface::OpenGL)) apiName = "opengl";
+                    else if (api == int(QSGRendererInterface::Unknown)) apiName = "unknown";
                     std::printf("shot.path=%s\n", path.toUtf8().constData());
                     std::printf("shot.size=%dx%d\n", img.width(), img.height());
                     std::printf("shot.logical=%dx%d\n", win->width(), win->height());
                     std::printf("shot.dpr=%.3f\n", win->devicePixelRatio());
+                    std::printf("shot.api=%s\n", apiName);
+                    std::printf("shot.api.value=%d\n", api);
                     std::printf("shot.ok=%d\n", ok ? 1 : 0);
                     std::fflush(stdout);
                     QCoreApplication::exit(ok ? 0 : 4);
@@ -905,6 +1468,73 @@ int main(int argc, char* argv[]) {
                 } else {
                     grab();
                 }
+            });
+        }
+    }
+
+    // ★第 13 章运行期取证（只读，不改业务状态）：
+    //   --dump-text [--shot-delay ms]     打印当前页面所有可见 Text 的文案（EXP-02/04/07）
+    //   --ask-auto-submit [ms]            对 AskOverlay 先选第 1 项再走 submit() 真路径（EXP-05）
+    //   两者都需配合 --page / --mock-pve / SGS_MOCK_* 使用；输出键供脚本硬断言。
+    {
+        const QStringList args = QCoreApplication::arguments();
+        const bool wantText = args.contains(QStringLiteral("--dump-text"));
+        const bool wantAsk = args.contains(QStringLiteral("--ask-auto-submit"));
+        if (wantText || wantAsk) {
+            int delay = 1200;
+            const int di = args.indexOf(QStringLiteral("--shot-delay"));
+            if (di >= 0 && di + 1 < args.size()) delay = args.at(di + 1).toInt();
+            const int ai = args.indexOf(QStringLiteral("--ask-auto-submit"));
+            if (ai >= 0 && ai + 1 < args.size()
+                && !args.at(ai + 1).startsWith(QLatin1String("--")))
+                delay = args.at(ai + 1).toInt();
+
+            QTimer::singleShot(delay, &app, [&engine, wantText, wantAsk]() {
+                QQuickItem* content = nullptr;
+                if (!engine.rootObjects().isEmpty()) {
+                    if (auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first()))
+                        content = win->contentItem();
+                    if (content == nullptr)
+                        content = qobject_cast<QQuickItem*>(engine.rootObjects().first());
+                }
+                if (content == nullptr) {
+                    std::printf("text.ok=0\n");
+                    std::fflush(stdout);
+                    QCoreApplication::exit(3);
+                    return;
+                }
+                int rc = 0;
+                if (wantAsk) {
+                    QQuickItem* ov = findItemByName(content, QStringLiteral("sgs.askOverlay"));
+                    if (ov == nullptr)
+                        ov = findItemByName(content, QStringLiteral("askOverlay"));
+                    if (ov == nullptr || !ov->property("active").toBool()) {
+                        std::printf("ask.found=%d\n", ov != nullptr ? 1 : 0);
+                        std::printf("ask.active=0\n");
+                        rc = 5;
+                    } else {
+                        std::printf("ask.found=1\n");
+                        std::printf("ask.active=1\n");
+                        QMetaObject::invokeMethod(ov, "toggleIndex", Q_ARG(QVariant, 0));
+                        const bool can = ov->property("canConfirm").toBool();
+                        std::printf("ask.canConfirm=%d\n", can ? 1 : 0);
+                        if (can) {
+                            QMetaObject::invokeMethod(ov, "submit");
+                            std::printf("ask.submit.called=1\n");
+                        } else {
+                            std::printf("ask.submit.called=0\n");
+                            rc = 6;
+                        }
+                    }
+                }
+                if (wantText) {
+                    int n = 0;
+                    dumpQuickTexts(content, n);
+                    std::printf("text.count=%d\n", n);
+                    std::printf("text.ok=1\n");
+                }
+                std::fflush(stdout);
+                QCoreApplication::exit(rc);
             });
         }
     }

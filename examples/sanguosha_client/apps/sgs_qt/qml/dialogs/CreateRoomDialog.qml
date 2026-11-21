@@ -85,6 +85,10 @@ Item {
 
     function submit() {
         var mid = root.currentModeId();
+        // 第 13 章 EXP-08：C-08 的 category 由 mode_ui.json 声明（结构分支：
+        //   未配置即无合法 tribe，禁止 QML 写死 "sanguosha_identity"）。
+        var cat = SgsModeUiPolicy.roomCategoryOf(mid);
+        if (cat.length === 0) { AppUi.toast("当前模式暂不支持建房"); return; }
         // 房名去掉用户误输入的 ";mode=" 子串后拼接口契约格式
         var name = Fmt.roomTitle(String(nameField.text)).replace(/^\s+|\s+$/g, "");
         if (name.length === 0) name = root.defaultRoomName();
@@ -99,7 +103,7 @@ Item {
             pwd = "";                                 // 未加密不携带密码
         }
         gameClient.createRoom({
-            category: "sanguosha_identity",
+            category: cat,
             maxPlayers: seat,
             mode_id: mid,
             label: name + ";mode=" + mid,

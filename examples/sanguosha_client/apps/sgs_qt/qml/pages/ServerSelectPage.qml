@@ -19,6 +19,20 @@ Item {
 
     property string connectingId: ""
     property bool addOpen: false          // 底部折叠区「添加服务器」
+    // ★11.3：从设置页「管理服务器列表」进入时作为子页复用本页（同一份 servers.json、
+    //   同一套添加 / 编辑 / 删除 / 重新读取配置），此时禁止"单击整行即连接"——
+    //   设置页里的入口只用于管理条目，不能在用户不知情时切掉当前对局连接。
+    readonly property bool asSubPage: AppUi.subPage.length > 0
+
+    function leaveManage() {
+        if (AppUi.subPageReturn.length > 0) {
+            var back = AppUi.subPageReturn;
+            AppUi.subPageReturn = "";
+            AppUi.openSubPage(back);
+        } else {
+            AppUi.closeSubPage();
+        }
+    }
 
     // ★1.4：解析失败 / 非法条目必须给可见 Toast（SgsServerConfig.reload() 返回中文提示）。
     //   旧实现只把 qWarning 写进控制台，用户看到的是「列表莫名少了几条」。
@@ -95,7 +109,9 @@ Item {
             // ★面板内边距：此前漏写，说明文字与金框左右边直接贴边（实测贴框）
             anchors.leftMargin: SgsTheme.size("gapLg")
             anchors.rightMargin: SgsTheme.size("gapLg")
-            text: "单击服务器名即可连接（账号归属该服务器，不同服务器不互通）"
+            text: root.asSubPage
+                  ? "服务器条目与登录页共用（servers.json）；此处可添加 / 编辑 / 删除 / 重新读取配置，不会自动连接"
+                  : "单击服务器名即可连接（账号归属该服务器，不同服务器不互通）"
             color: SgsTheme.color.textDim
             font.pixelSize: SgsTheme.font.caption
             wrapMode: Text.WordWrap
@@ -187,8 +203,8 @@ Item {
                     id: rowMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: root.connectingId === "" && !AppUi.versionBlocked
-                    cursorShape: Qt.PointingHandCursor
+                    enabled: root.connectingId === "" && !AppUi.versionBlocked && !root.asSubPage
+                    cursorShape: root.asSubPage ? Qt.ArrowCursor : Qt.PointingHandCursor
                     onClicked: root.connectTo(String(rowItem.e.id))
                 }
 
@@ -358,6 +374,7 @@ Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.rightMargin: SgsTheme.size("gapLg")
+                visible: !root.asSubPage
                 text: "进入上次使用的服务器"
                 primary: false
                 pixelSize: SgsTheme.font.caption
@@ -365,5 +382,20 @@ Item {
                 onClicked: root.connectTo(SgsServerConfig.lastUsedId())
             }
         }
+    }
+
+    // ★11.3：作为子页（设置 → 管理服务器列表）打开时提供返回；本页原本是路由根页，
+    //   没有返回按钮，不给出口会把用户困在服务器列表。
+    GiltIconButton {
+        visible: root.asSubPage
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: SgsTheme.size("gapLg")
+        anchors.rightMargin: SgsTheme.size("gapLg")
+        size: SgsTheme.dp(26)
+        iconId: "back"
+        text: "返回设置"
+        z: 10
+        onClicked: root.leaveManage()
     }
 }

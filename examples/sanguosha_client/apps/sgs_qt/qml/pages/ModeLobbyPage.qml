@@ -616,14 +616,19 @@ Item {
                         }
 
                         // 操作：加入 + 旁观（禁用态 + 说明 Toast）
+                        //   ★第 13 章 EXP-07：旁观入口由**数据驱动**——仅当房间
+                        //   allow_spectate=true 时显示；无该字段/为 false 时整枚隐藏
+                        //   （真实服务端未下发 = 不显示，不编造入口）。
                         Row {
                             id: opRow
                             width: parent.width * 0.20
                             height: parent.height
                             spacing: SgsTheme.size("gapXs")
+                            readonly property bool canSpectate: row.r.allow_spectate === true
 
                             GiltButton {
-                                width: (opRow.width - opRow.spacing) / 2
+                                width: opRow.canSpectate
+                                       ? (opRow.width - opRow.spacing) / 2 : opRow.width
                                 height: Math.min(opRow.height, SgsTheme.font.body * 2)
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "加入"
@@ -632,9 +637,10 @@ Item {
                                 onClicked: row.activate()
                             }
 
-                            // S-11：旁观席位链路待服务端补齐 → 按钮恒禁用，点击给中文说明
+                            // S-11：旁观席位链路待服务端补齐 → 按钮显示时为禁用态，点击给中文说明
                             Item {
-                                width: (opRow.width - opRow.spacing) / 2
+                                visible: opRow.canSpectate
+                                width: visible ? (opRow.width - opRow.spacing) / 2 : 0
                                 height: Math.min(opRow.height, SgsTheme.font.body * 2)
                                 anchors.verticalCenter: parent.verticalCenter
 
@@ -878,8 +884,12 @@ Item {
                 sfxKind: "enterRoom"      // ★10.5 B5 快速加入
                 onClicked: {
                     if (!root.ensureNickname()) return;
-                    // C-08：框架 category 精确匹配，禁止传 label 或空串
-                    gameClient.quickJoin("sanguosha_identity")
+                    // C-08：框架 category 精确匹配，禁止传 label 或空串。
+                    // ★第 13 章 EXP-08：category 由 mode_ui.json 声明（不写死字面量）；
+                    //   未配置时禁用该入口并提示，不猜 tribe。
+                    var cat = SgsModeUiPolicy.roomCategoryOf(root.activeTabModeId);
+                    if (cat.length === 0) { AppUi.toast("当前模式暂不支持快速加入"); return; }
+                    gameClient.quickJoin(cat)
                 }
             }
             GiltButton {

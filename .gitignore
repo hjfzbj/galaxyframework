@@ -39,6 +39,13 @@
 /examples/*/build-*/
 /examples/*/install-*/
 
+# Trae 工作目录（项目规则 / 临时脚本 / 草稿 / 调试产物），按用户要求整体忽略，
+# 不进入版本库；临时文件统一放这里。
+/.trae/
+
+# 本地截图 / 取证产物（含 .screenshots/.tmp），不入库。
+/.screenshots/
+
 # Python bytecode cache (blackbox acceptance test scripts).
 __pycache__/
 *.pyc

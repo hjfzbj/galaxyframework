@@ -25,14 +25,21 @@ Item {
     //   gameClient.sessionId，实时绑定会让「返回大厅」等待期按钮从 PVE 分支
     //   翻成普通场「返回房间并准备」。
     property bool pve: false
-    Component.onCompleted: root.pve = (gameClient.sessionId > 0)
-    readonly property int mySeat: gameClient.mySeat
+    Component.onCompleted: root.pve =
+        (typeof startupResultDemo !== "undefined" && String(startupResultDemo) === "pve")
+        || (gameClient.sessionId > 0)
+    // ★11.1 取证：`--result-demo` 注入假数据时本人座位钉到 0，用于核对“自己那一行高亮”。
+    readonly property int mySeat: (typeof startupResultDemo !== "undefined"
+                                   && String(startupResultDemo).length > 0)
+                                  ? 0 : gameClient.mySeat
 
     // ★#191 pending 链：先离会（服务端清 inRoom_ 等房间残留态），收到
     //   pveSessionEnded 后再做本地路由清理。立即清 resultVisible 会与
     //   inRoom_ 残留形成竞态窗口，闪现 PVE 不存在的房间等待页。
     property bool pendingLobby: false
     property bool pendingReplay: false
+    // ★11.1「明细入口可展开逐座位明细」：默认展开，允许收起只看胜负与阵营。
+    property bool detailOpen: true
 
     // 回大厅「人机对战」页签（7.1.3 / V7-4b 同口径：保留 selectedModeId，不回首页）
     function goLobby() {
@@ -69,43 +76,42 @@ Item {
     }
 
     // winner_side：0 主忠 / 1 反贼 / 2 内奸 / 3 平局 / 255 未结束（sgs_game.proto 权威注释）
+    // ★13.1「新增结算维度」：只加一行表项，不写死四种胜负。
+    readonly property var _winnerTable: ({
+        0: { title: "主公 · 忠臣 胜", color: SgsTheme.color.roleLord },
+        1: { title: "反贼 胜", color: SgsTheme.color.roleRebel },
+        2: { title: "内奸 胜", color: SgsTheme.color.roleRenegade },
+        3: { title: "平局", color: SgsTheme.color.textDim }
+    })
+    readonly property var _winnerUnknown: ({ title: "对局结束", color: SgsTheme.color.textDim })
+    function winnerEntry() {
+        return _winnerTable[root.winnerSide] !== undefined
+               ? _winnerTable[root.winnerSide] : _winnerUnknown;
+    }
     function winnerTitle() {
-        switch (root.winnerSide) {
-        case 0: return "主公 · 忠臣 胜";
-        case 1: return "反贼 胜";
-        case 2: return "内奸 胜";
-        case 3: return "平局";
-        default: return "对局结束";
-        }
+        return winnerEntry().title;
     }
-
     function winnerColor() {
-        switch (root.winnerSide) {
-        case 0: return SgsTheme.color.roleLord;
-        case 1: return SgsTheme.color.roleRebel;
-        case 2: return SgsTheme.color.roleRenegade;
-        default: return SgsTheme.color.textDim;
-        }
+        return winnerEntry().color;
     }
 
+    // ★13.1「新增身份」：只加一行表项，不写死主/忠/反/内四色。
+    readonly property var _roleTable: ({
+        0: { name: "主公", color: SgsTheme.color.roleLord },
+        1: { name: "忠臣", color: SgsTheme.color.roleLoyal },
+        2: { name: "反贼", color: SgsTheme.color.roleRebel },
+        3: { name: "内奸", color: SgsTheme.color.roleRenegade }
+    })
+    readonly property var _roleUnknown: ({ name: "未知", color: SgsTheme.color.roleUnknown })
+    function roleEntry(role) {
+        return _roleTable[Number(role)] !== undefined
+               ? _roleTable[Number(role)] : _roleUnknown;
+    }
     function roleCn(role) {
-        switch (Number(role)) {
-        case 0: return "主公";
-        case 1: return "忠臣";
-        case 2: return "反贼";
-        case 3: return "内奸";
-        default: return "未知";
-        }
+        return roleEntry(role).name;
     }
-
     function roleColor(role) {
-        switch (Number(role)) {
-        case 0: return SgsTheme.color.roleLord;
-        case 1: return SgsTheme.color.roleLoyal;
-        case 2: return SgsTheme.color.roleRebel;
-        case 3: return SgsTheme.color.roleRenegade;
-        default: return SgsTheme.color.roleUnknown;
-        }
+        return roleEntry(role).color;
     }
 
     function rowNickname(row) {
@@ -131,7 +137,17 @@ Item {
         id: panel
         anchors.centerIn: parent
         width: Layout.lobbyW(root.width) * 0.86
-        height: Layout.lobbyH(root.height)
+        // ★11.1：面板高度按「标题 + 胜方 + 明细行 + 按钮」的实际内容反推，
+        //   至少不低于大厅面板基线，最高不越出视口。原实现用固定 lobbyH，
+        //   5 人局时第 5 行会被底部按钮压掉（2026-11-18 截图复核发现）。
+        readonly property real contentH:
+            title.height + winnerLabel.height + detailToggle.height + bottomRow.height
+            + SgsTheme.size("gapXl") * 2
+            + (root.detailOpen
+               ? root.rows.length * (SgsTheme.font.title * 2.2 + SgsTheme.size("gapSm"))
+               : 0)
+        height: Math.min(root.height - SgsTheme.size("gapLg") * 2,
+                         Math.max(Layout.lobbyH(root.height), contentH))
         clipContent: true
 
         PlaqueTitle {
@@ -151,11 +167,24 @@ Item {
             font.pixelSize: SgsTheme.font.huge
         }
 
+        // ★11.1 明细入口：可展开 / 收起逐座位明细
+        GiltButton {
+            id: detailToggle
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: winnerLabel.bottom
+            anchors.topMargin: SgsTheme.size("gapXs")
+            text: root.detailOpen ? "收起明细" : "查看明细"
+            primary: false
+            pixelSize: SgsTheme.font.caption
+            onClicked: root.detailOpen = !root.detailOpen
+        }
+
         ListView {
             id: seatList
+            visible: root.detailOpen
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: winnerLabel.bottom
+            anchors.top: detailToggle.bottom
             anchors.bottom: bottomRow.top
             anchors.margins: SgsTheme.size("gapLg")
             clip: true
@@ -164,8 +193,16 @@ Item {
 
             delegate: Rectangle {
                 readonly property bool isSelf: Number(modelData.seat) === root.mySeat
+                // ★11.1 取证锚点：L2 用 --dump-geometry 量"逐座位行数 / 积分列数"
+                objectName: "sgs.result.row"
                 width: ListView.view.width
-                height: SgsTheme.font.title * 2.2
+                // ★11.1：行高随可用高度收缩，保证 5 人局一屏显示全部座位；
+                //   超过可用高度（如 8 人局 + 1024×640）保底 34px 并允许滚动 + 提示。
+                readonly property real fitRowH:
+                    (ListView.view.height
+                     - ListView.view.spacing * Math.max(0, ListView.view.count - 1))
+                    / Math.max(1, ListView.view.count)
+                height: Math.max(34, Math.min(SgsTheme.font.title * 2.2, fitRowH))
                 radius: SgsTheme.radius.sm
                 color: isSelf ? SgsTheme.color.bgControl : SgsTheme.color.bgPanel
                 border.width: Math.max(1, Math.round(
@@ -208,8 +245,11 @@ Item {
                                                        : SgsTheme.color.textDim
                         font.pixelSize: SgsTheme.font.caption
                     }
+                    // ★11.1：积分仅普通场 / 竞技场显示，PVE 不显示积分
                     Text {
+                        objectName: "sgs.result.score"
                         anchors.verticalCenter: parent.verticalCenter
+                        visible: !root.pve
                         text: "积分 " + root.deltaText(modelData.score_delta)
                         color: Number(modelData.score_delta) > 0 ? SgsTheme.color.semanticSuccess
                               : (Number(modelData.score_delta) < 0 ? SgsTheme.color.semanticDanger
@@ -226,6 +266,18 @@ Item {
                 color: SgsTheme.color.textDim
                 font.pixelSize: SgsTheme.font.body
             }
+        }
+
+        // ★11.1：8 人局在 1024×640 下无法一屏放下时，明确提示可滚动，
+        //   避免用户误以为"少显示了座位"（行业标准做法，不引入 Controls 滚动条）。
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: seatList.bottom
+            anchors.topMargin: SgsTheme.size("gapXs")
+            visible: root.detailOpen && seatList.contentHeight > seatList.height
+            text: "滚动查看全部座位"
+            color: SgsTheme.color.textDim
+            font.pixelSize: SgsTheme.font.caption
         }
 
         // ---------------- 底部按钮：两分支不可复用 ----------------
@@ -264,7 +316,10 @@ Item {
                 text: "返回房间并准备"
                 onClicked: {
                     AppUi.resultVisible = false;
+                    // ★11.2 / F-45：框架 endGame 已重置就绪态，这里直接回 PREPARING 并准备，
+                    //   等房主 startGame()；给一条 Toast 让用户知道"已准备、在等房主"。
                     gameClient.setReady(true);
+                    AppUi.toast("已准备，等待房主开局");
                 }
             }
         }

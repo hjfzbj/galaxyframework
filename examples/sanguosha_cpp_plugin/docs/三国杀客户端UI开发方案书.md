@@ -2,11 +2,11 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | **v3.23** |
-| 日期 | 2026-11-10 |
+| 版本 | **v3.27** |
+| 日期 | 2026-11-20 |
 | **行业标准基准** | ★**游卡《三国杀 Online》十周年版本（含 OL 互通版）为唯一界面行业标准**：登录链、首页/模式大厅、3–8 人武将布局、配色、控件样式、配音插入点一律以该版本为准。仅 4.5 开头「有意偏离清单」列出的条目按本工程业务实际处理，其余不得自行发挥 |
-| 上游依据 | `三国杀卡牌游戏总体开发方案书.md`（**v6.8**）**2.6.0 / 2.6.1 / 2.6.4 / 2.6.5 / 12.7**（源码目录、构建、安装、运行时布局的唯一权威）、2.5 / 2.6.3、第 7.5 节、第 8.10 节、第 12 章（S9）、第 13 章（S10）；游卡《三国杀 Online》十周年版本官方界面（见 3.8.1 / 4.5 / 8.1.2 / 3.9.6） |
-| 项目进度口径 | **第 2 章（契约补齐与 GUI 数据通道）已收口**：G-01…G-19 与 C-01…C-06（含 C-06 / D-01 的 `AskStatePush` 脱敏广播、协议 MINOR `1.2`、客户端 `askState` 与 Mock 同步）全部落地，L1 静态验收脚本全绿。**第 3 章（设计系统与自绘资源体系）已交付**：`SgsTheme` + 主题包三 provider（art / audio / theme）+ 自绘控件集 + `FontFx` + 展厅载体全部落地；L1 静态 **88 项**、L2 运行期 **45 项**、第 2 章回归 **35 项**全绿，Release + Mock 双构建零警告（2026-11-15 复审终态）。**第 4–8 章已交付并收尾**：`qml/main.qml` 为 `Route.resolve()` 路由壳，驱动 15 个业务页面（含对局界面、大厅 / 排行 / 聊天、服务器配置四级读取）；第 8 章 7 项实局手动项属发布门禁遗留。本文第 9 章（Ask 交互体系）及以后的动画场景层为待实现设计 |
+| 上游依据 | `三国杀卡牌游戏总体开发方案书.md`（**v6.9**）**2.6.0 / 2.6.1 / 2.6.4 / 2.6.5 / 12.7**（源码目录、构建、安装、运行时布局的唯一权威）、2.5 / 2.6.3、第 7.5 节、第 8.10 节、第 12 章（S9）、第 13 章（S10）；游卡《三国杀 Online》十周年版本官方界面（见 3.8.1 / 4.5 / 8.1.2 / 3.9.6） |
+| 项目进度口径 | **第 2 章（契约补齐与 GUI 数据通道）已收口**：G-01…G-19 与 C-01…C-06（含 C-06 / D-01 的 `AskStatePush` 脱敏广播、协议 MINOR `1.2`、客户端 `askState` 与 Mock 同步）全部落地，L1 静态验收脚本全绿。**第 3 章（设计系统与自绘资源体系）已交付**：`SgsTheme` + 主题包三 provider（art / audio / theme）+ 自绘控件集 + `FontFx` + 展厅载体全部落地；L1 静态 **88 项**、L2 运行期 **45 项**、第 2 章回归 **35 项**全绿，Release + Mock 双构建零警告（2026-11-15 复审终态）。**第 4–8 章已交付并收尾**：`qml/main.qml` 为 `Route.resolve()` 路由壳，驱动 15 个业务页面（含对局界面、大厅 / 排行 / 聊天、服务器配置四级读取）；第 8 章 7 项实局手动项属发布门禁遗留。**第 9–13 章已交付**：Ask 交互体系、动画场景层、结算与缩放、录像系统、客户端侧扩展落地手册均已落地；第 13 章自动/手动验收见 `examples/sanguosha_client/docs/S10_ch13_测试与验收.md`。**第 14 章验收体系已落地**：L1/L2/真机脚本、14.6 清单、14.7 待办登记、14.8 落位表、14.9 收口与 14.10 章节确认记录均已落盘，测试与验收见 `examples/sanguosha_client/docs/S10_ch14_测试与验收.md` |
 | 源码基线 | GalaxyFramework `dev` 分支 `a4c09e532b6f18dea6f85c17f27a05ae746644fe`（2026-10-31）；服务端插件 `examples/sanguosha_cpp_plugin/`；客户端 `examples/sanguosha_client/`（S9 完成态；**G-01…G-19 契约与 GUI 数据通道已落地**：`apps/sgs_qt/main.cpp`、`qml/main.qml`、`qml/js/i18n.js`、`modules/game` 表现侧字段与只读查询；**C-01…C-06 已于第 2 章落地**，见 2.7；**第 3 章设计系统已落地**：`apps/sgs_qt/{theme,art,audio}/`、`qml/theme/`、`qml/controls/`、`qml/components/`、`qml/fx/`、`qml/gallery/`，见第 3 章） |
 | 客户端技术基线 | **Qt 5.15.x LTS**（本机实测 **5.15.19**；版本窗口硬校验，禁止 Qt6）、C++17、CMake ≥ 3.16、`QGuiApplication` + QML |
 | 适用范围 | `examples/sanguosha_client/apps/sgs_qt/` 界面本体，以及为支撑界面所必需的**契约补齐**（`modules/game` 的表现侧字段、资源与数据通道） |
@@ -61,7 +61,7 @@ S9 阶段已交付：通信 SDK（`libs/galaxy_client_sdk`）、无头客户端�
 | F-16 | 房间 | 房主改配置（出牌时长 / 聊天 / 允许旁观） | `RoomConfigDialog` | `updateRoomConfig(patch)`（0x1046） | ★`seat_count` 是系统锁定项（改回 `10001`，UI 只读 + 锁图标）；`allow_spectate` 为 `user_editable:true` **可改且回执生效**，但旁观功能本身待 S-11；越界回 `10002`（附 min/max） |
 | F-17 | 房间 | 踢人 | `SeatTablePanel` | `kickPlayer(seat)`（0x104E） | 禁踢自己 → `CannotKickSelf(2016)` |
 | F-18 | 房间 | 开局 | `RoomPage` | `startGame()`（0x1044） | 不满员 → `2015 RoomNotFull`；终检失败 → `10020` |
-| F-19 | 房间 | 房主转移 / 房间解散 / 房间事件提示（含防占座三段式） | `Toast` + `RoomPage` | `ownerChanged(seat,isSelf)` / `roomDismissed()` / `roomEvent(evt)` | evt 码全集 `PlayerJoin=1…RoomDismiss=10`；`AskLeave=8` / `KickSuggest=9` 走 6.3 三段式 |
+| F-19 | 房间 | 房主转移 / 房间解散 / 房间事件提示（含防占座单步直出） | `Toast` + `RoomPage` | `ownerChanged(seat,isSelf)` / `roomDismissed()` / `roomEvent(evt)` | evt 码全集 `PlayerJoin=1…RoomDismiss=10`、`RoomTimer=11`；`AskLeave=8` / `KickSuggest=9` 走 6.3 单步直出 |
 | F-20 | 人机 | 创建 PVE 会话（人数 / 出牌时长 / **武将包 / 卡牌包 / 点将 / 禁将**）+ **匹配 AI 过程画面** | 大厅「人机对战」页签「开始对战」→ `MatchPage`；「对战设置」→ `PveSetupDialog`（7.1.1，设置 + 开始按钮形态）；点将/禁将 → **`HeroPicker` 武将选择弹窗**（7.1.2.1，按包分组、左竖排 tab、包级全选/反选） | `createPveSessionWithConfig()`（0x1050，**S-16 / C-13** 扩字段） | ★单机可设包与点将禁将；**无等待页 / 无房间概念 / AI 自动入局**；积分任何场次不暴露（6.1.0 / 7.1） |
 | F-21 | 人机 | 离开 PVE 会话 | `GamePage` | `leavePveSession()`（0x1052） | 同上 |
 | F-22 | 人机 | PVE 会话事件与"再来一局" | `ResultPage` | `pveSessionStarted()` / `pveSessionEnded()`（0x104C：SessionStart=1/SessionEnd=2/Dismiss=3） | PVE 无框架房间，`roomDismissed()` 永不触发（7.3.2）；★#191（2026-11-16）：`PveLeaveRsp` 成功与 `Dismiss` 推送必须**全清房间残留态**（`resetRoomState()`，含 `inRoom_`），`pveSessionEnded()` **单发去重**（同一次结束的两条通知只 emit 一次） |
@@ -300,12 +300,12 @@ examples/sanguosha_client/apps/sgs_qt/          # 源码树内（构建/安装�
 | **3** 设计系统 | ① `SgsTheme` + `default.json` 单文件色板 → ② 3.8.5 控件样式 / 3.8.6 19 行页面矩阵 / 3.8.8 九构件 → ③ `SgsArtProvider` 裁剪归一化 → ④ `SgsAudioProvider` + 合成默认音 + 49 插入点占位（`Qt5::Multimedia`）→ ⑤ 3.7.4 动画性能红线落地 → ⑥ 全部资源兜底 → ⑦ **按总体方案书 2.6.1 阶段五的 Release 命令配置构建目录**（`CMakeLists.txt` 零写死路径） | V3-1…V3-26 | L1 静态（零 `#RRGGBB` / 零违规位图）+ L2 零资源跑一局 + L3 逐页截图 | 改配色只改一个 JSON、QML/C++ diff 为空；`images/` 只有两类位图；清空四类资源仍完整跑一局 | 4 |
 | **4** 骨架 / Mock 联调 | ① `main.cpp` 高 DPI 属性 + 两个 qrc + 三个单例接入 → ② `main.qml` 状态机（含 `heroPicking` / `matching` 两个 UI 本地态）+ `StackView` + Toast/Dialog → ③ **15 个页面占位**（含 `MatchPage`）全部按 4.5 几何骨架落位 → ④ Mock 全链路假事件 / 假 Ask（含 `type=17`、C-01 六类、C-06 假 `AskStatePush`）→ ⑤ Mock↔真实切换机制与契约断言 → ⑥ **按总体方案书 2.6.1 阶段五完成 Release 构建与安装，核对 2.6.5 安装落盘 / 运行时生成两类清单** → ⑦ 四档视口逐页测量 | V4-1…V4-28 | L1 契约脚本 + L2 `QT_QPA_PLATFORM=minimal` 启动冒烟 + L3 四档分辨率人工 | **阶段 A 收口**：15 页可路由、Mock 走完「选服→登录→首页→身份局→建房→准备→开局→选将→对局→结算→回放」；四区几何 ±1dp；无写死 px；安装目录内运行时布局与 `data/` 文件清单符合总体方案书 2.6.5 | 5 |
 | **5** 服务器 / 登录链 / 聊天 | ① `servers.json` 四级读取 + `SgsServerConfig` 单例 → ② 选服页增改删 / 点名即连 → ③ 两层版本门禁 → ④ 登录 / 注册 / 记住密码（只预填不自动登录）/ 改昵称（资料页）与改密（设置·账号安全） → ⑤ 公告 → ⑥ 聊天两框 + tab + 身份构成条 | V5-1…V5-20 | L1 配置静态检查 + L2 GUI 点击链路 + L3 真实服务端联机 | 域名/IP 双支持；未建连登录按钮禁用；服务器名不暴露连接串；账号按服务器隔离 | 6 |
-| **6** 首页 / 模式大厅 / 房间 | ① `ModeSelectPage` 中央大类入口 + 右侧竖排 4 枚玉牌 + 左上个人中心 + 顶部公告横幅（与资料卡同一行居顶）→ ② `ModeLobbyPage` 窄标题栏 + 带边框 tab 控件（公共筛选区在 tab 右侧）+ 房间表（加密 / 锁定 / 状态徽 + 密码弹窗 +「将池」）+ tab 下方操作行 + 聊天气泡弹窗 → ③ 建房对话框（加密房密码 **C-07** + 出牌时长 / 允许聊天 / 允许旁观经 **C-11** 进房后落地）→ ④ 快速加入按 category 修正且无房不自动建房（**C-08**）→ ⑤ `RoomPage` 按 4.5.4 比例几何 + 座位卡锚定与样式矩阵 / `PlayerInfoCard` / `PrepareDeadlineBar` + `RoomInfoBar`（11 键 + 用将 / 用牌徽标 + 同 IP 逐座位达标 **C-09（P0）** / 用将用牌降级 **C-10** / 归零请离 **C-14（P0）**）+ 房间聊天 → ⑥ **S-14 / D-02 广播插件与 C-12 解码合流，倒计时切换为达标态**；**S-19 / D-03 删除主动解散分支补丁与 C-14 自动 `leaveRoom()` / OwnerChanged 刷新合流**（主框架零改动，请离单人含房主转移）→ ⑦ 排行榜 → ⑧ 6.1.2 表 19 项逐项对拍（含三段式、调试消息组、S-11…S-15 / S-18 登记） | V6-1…V6-32 | L1 入口静态核对 + L2 8 人建房→准备→开局冒烟 + L3 逐项人工 | 两级页面；无「有能力却点不动」的假按钮；`roomInfo.state/encrypted` 误用次数为 0 | 7 |
+| **6** 首页 / 模式大厅 / 房间 | ① `ModeSelectPage` 中央大类入口 + 右侧竖排 4 枚玉牌 + 左上个人中心 + 顶部公告横幅（与资料卡同一行居顶）→ ② `ModeLobbyPage` 窄标题栏 + 带边框 tab 控件（公共筛选区在 tab 右侧）+ 房间表（加密 / 锁定 / 状态徽 + 密码弹窗 +「将池」）+ tab 下方操作行 + 聊天气泡弹窗 → ③ 建房对话框（加密房密码 **C-07** + 出牌时长 / 允许聊天 / 允许旁观经 **C-11** 进房后落地）→ ④ 快速加入按 category 修正且无房不自动建房（**C-08**）→ ⑤ `RoomPage` 按 4.5.4 比例几何 + 座位卡锚定与样式矩阵 / `PlayerInfoCard` / `PrepareDeadlineBar` + `RoomInfoBar`（11 键 + 用将 / 用牌徽标 + 同 IP 逐座位达标 **C-09（P0）** / 用将用牌降级 **C-10** / 归零请离 **C-14（P0）**）+ 房间聊天 → ⑥ **S-14 / D-02 广播插件与 C-12 解码合流，倒计时切换为达标态**；**S-19 / D-03 删除主动解散分支补丁与 C-14 自动 `leaveRoom()` / OwnerChanged 刷新合流**（主框架零改动，请离单人含房主转移）→ ⑦ 排行榜 → ⑧ 6.1.2 表 19 项逐项对拍（含防占座单步直出、调试消息组、S-11…S-15 / S-18 登记） | V6-1…V6-32 | L1 入口静态核对 + L2 8 人建房→准备→开局冒烟 + L3 逐项人工 | 两级页面；无「有能力却点不动」的假按钮；`roomInfo.state/encrypted` 误用次数为 0 | 7 |
 | **7** PVE / 竞技场 | ① **6.1.0 场次级白名单与 `mode_ui.json` 落地**（普通场 6 类 / PVE 6 类 / 竞技场 0 类，积分全站零暴露）→ ② `PveSetupDialog`（人数 / 时长 / 武将包 / 卡牌包 / 点将 / 禁将）+ **S-16 / C-13** 双端契约 → ③ **`MatchPage` 的 `pve` 态**（官方竞技场匹配界面形态，快速点亮 AI）与 `comingSoon` 态（漂亮占位 + 文字说明）→ ④ 大厅「人机对战」页签「开始对战」`createPveSessionWithConfig()`（设置 + 开始按钮形态）→ ⑤ PVE 单实例整局（复用选将 / 对局 / 结算）→ ⑥ 竞技场零 `0x1082` 核对 → ⑦ 无房间 / 无等待页概念核对 | V7-1…V7-11 | L1 白名单静态核对 + L2 PVE 整局与设置抓包 + L3 四档视口与占位画面人工 | 普通场无包类 / 积分入口、PVE 无等待页、竞技场点击不转圈、两套对话框按 `mode_id` 隔离 | 8 |
 | **8** 对局主界面 | ① 3–8 人分区座位算法 + `SeatUnit`/`MyHeroFrame` → ② `SeatTurnStrip`（紧挨 + `breathGap` + 光效）→ ③ `HeroDetailCard`（8.2.5，hover 整卡武将详情）→ ④ 装备栏 / 手牌区 / toolRow（#193 行1）+ **`PromptStrip`（手牌区上方：阶段色标签 + 中文提示文字 + 倒计时条 + 按需按钮行）** + `SkillRail` 手牌区右缘竖排 + `MyHeroFrame` 最右势力名字横排半漏出（4.5.5 / 8.2.2 / 8.8.2）→ ⑤ 勾玉 / 手牌数 / 技能 chips / 指示线 → ⑥ 8.11 表 47 项逐项落位 → ⑦ **D-01 补丁已于第 2 章落地，此处把 `askState` 绑定切换到达标态并做真机实调** → ⑧ 处理区五态与动画层 | V8-1…V8-48 | L1 几何静态 + L2 Mock 3…8 人全档 + L3 真机 8 人局逐项核对 | **官方标准收口**：他人出牌时间全场可见且精确（V8-45）、广播不泄露暗牌（V8-46）、他人武将 hover 详情齐全（V8-47/48）；紧挨间距 0、`breathGap` 恒在；四档视口不散开 | 9 |
 | **9** Ask 交互 | ① 9.2 面板工厂 19 类逐面板 → ② 应答构造红线（下标白名单）→ ③ 超时 / 已应答 → ④ 未知类型降级 | V9-1…V9-11 | L1 应答静态检查 + L2 全 AskType Mock + L3 真机逐面板 | 无禁用下标；未登记类型落 `GenericAskPanel` 不崩溃；英文 key 裸串 0 | 10 |
 | **10** 事件表现 / 战报 / 配音 | ① `EventFxLayer` + `FxRegistry` 21 码 → ② 10.3.4 指示线与逐牌动画 → ③ 10.3.5 处理区五态 → ④ 战报方案 B → ⑤ 10.5 插入点 49 项挂 `SgsAudio` → ⑥ 解耦红线审查 | V10-1…V10-25 | L1 `qml/fx/` 越权扫描 + L2 事件队列 + L3 整局观感 | fx 层不读 `state_`、不调 `Query`；动画零禁用手段；音频零文件兜底；队列上限 32 | 11 |
-| **11** 结算 / 设置 / 自适应 | ① 结算面板 + 再来一局 → ② 设置页（主题切换 / 三组音量 / `reduceMotion`）→ ③ 11.4 断点表与字体兜底 → ④ 11.4.2 移动端 7 项障碍登记 | V11-1…V11-12 | L1 静态 + L2 四档 + 高 DPI 四档 + L3 人工 | 高 DPI 文字不虚；主题切换不重建对局；移动端明确留作后期里程碑、不改本期桌面顺序 | 12 |
+| **11** 结算 / 设置 / 自适应 | ① 结算面板 + 再来一局 → ② 设置页（主题切换 / 三组音量 / `reduceMotion`）→ ③ 11.4 断点表与字体兜底 → ④ 渲染后端自动降级 → ⑤ 11.4.2 移动端 8 项障碍登记 | V11-1…V11-13 | L1 静态 + L2 四档 + 高 DPI 四档 + 渲染后端探测 + L3 人工 | 高 DPI 文字不虚；弱显卡自动回退软件渲染且不黑屏；主题切换不重建对局；移动端明确留作后期里程碑、不改本期桌面顺序 | 12 |
 | **12** 回放 | ① `ReplayPage` 复用四区组件 → ② 倍速 / 单步 / 默认静音 → ③ `state_fp` 逐帧对拍 | V12-1…V12-6 | L2 回放自动化 + L3 人工 | 画面与实时对局一致；不显 Ask 面板与身份推测标注；fp 100% 对拍 | 13 |
 | **13** 扩展手册 | ① 13.1 UI 扩展清单 → ② 13.2 无头端扩展清单 → ③ 13.3 同步机制 → ④ EXP-01…10 演练 → ⑤ **13.5 验收步骤** | V13-1…V13-5 | L1 EXP-08 静态 + L2 EXP-09/10 + L3 演练登记 | 不改 UI 代码完成一次扩展演练；两文档同 PR；Mock 契约同步 | 14 |
 | **14** 验收体系收口 | ① 14.8 覆盖对拍 15 行逐项勾 → ② **V14-5 / V14-7 / V14-8 复核三条 D-xx 缺陷收口证据**（D-01 第 2 章、D-02 / D-03 第 6 章均已关闭） → ③ V14-1…V14-8 全绿 → ④ CI 三层归档 → ⑤ 14.10 门禁记录汇总 | V14-1…**V14-8** | L1+L2+L3 全量 + 发布前档 | **最终交付门禁**：所有 `VN-x` 全绿、D-01 已关闭（第 2 章）、D-02/D-03 已关闭、无待确认项、git 工作区干净 | 交付 |
@@ -1971,8 +1971,8 @@ UserArea  : (0, H - userH,  W,        userH)     ← 独占整行，横跨含聊
 | ① 录像入口 | 首页右侧功能列「对局录像」/ 设置页「录像」tab 的「打开录像列表」→ `AppUi.openDialog("ReplaySelect", {})` | 不作为「点了没反应」的假入口；列表为空时给引导文案（提示开自动录制 / 把 `*.sgsr` 放进目录） |
 | ② 录像列表 `ReplaySelectDialog` | 只读表格：模式 / 文件名 / 修改时间 / 大小 + 每行「播放」按钮；顶部「刷新」+ 目录小字；底部「关闭」 | 目录由 **`SgsReplayCatalog`（C++ 只读扫描）** 提供，**QML 不碰 QDir / 文件系统**；目录取 `GameClient::recordDir()`（运行时 `replays/`） |
 | ③ 进回放页 | 选中行 → 写 `AppUi.selectedReplay` → `openSubPage(Route.PAGES.replay)` | 回放页**只显示选中的文件名**，不自己扫目录；「返回」清 `selectedReplay` |
-| ④ 回放本体 | 复用 `GamePage` 的**全部组件**（座位环 / 手牌区 / 中央表演区），顶部替换为**回放控制条**（播放 / 暂停 / 单步 / 倍速 / 进度条 / 事件序号） | ★回放**不显示** Ask 面板（无应答方），只播放事件表现与状态变更 |
-| ⑤ 帧解码 | **不在第 1~7 章**：逐帧解码 / 倍速推进 / 事件重放归 12.1 | 数据源未就绪时控制条按钮统一 `disabled`，**不给"点了没反应"的假入口**；`replaySourceReady` 本期恒 `false` |
+| ④ 回放本体 | 复用 `GamePage` 的**全部组件**（座位环 / 手牌区 / 中央表演区），顶部替换为**回放控制条**（播放 / 暂停 / 单步 / 倍速 / 进度条 / 帧号（事件序号）） | ★回放**不显示** Ask 面板（无应答方），只播放事件表现与状态变更 |
+| ⑤ 帧解码 | **不在第 1~7 章**：逐帧解码 / 倍速推进 / 事件重放归 12.1 | 数据源未就绪时控制条按钮统一 `disabled`，**不给"点了没反应"的假入口**；第 12 章已落地真实数据源（`replaySourceReady = gameClient.replayActive`），该禁用态仅作为打开失败 / 空录像时的兜底 |
 
 #### 4.5.8 `HeroPickPage` 选将页（★普通场 / PVE 完全同一套；身份揭晓在 `GamePage` 开局动画）
 
@@ -2321,7 +2321,7 @@ UserArea  : (0, H - userH,  W,        userH)     ← 独占整行，横跨含聊
 | 9 | 房主开局 | `0x1044` `startGame()` | `RoomPage` 房主「开始游戏」 | 6.3 | ✅ |
 | 10 | 改房间配置 | `0x1046` `updateRoomConfig(patch)` | `RoomPage` 房主设置面板（人数 / 出牌时长 / 允许聊天 / 旁观） | 6.3 | ✅ |
 | 11 | 踢人 | `0x104E` `kickPlayer(seat)` | `RoomPage` 每个非己座位的踢人按钮 | 6.3 | ✅ |
-| 12 | 房间事件推送 | `0x1048`（**10 类**：`PlayerJoin=1`…`RoomDismiss=10`，含 `AskLeave=8` / `KickSuggest=9` 防占座三段式） | Toast / 提示条 + 座位标记同步 + 三段式降级交互 | 6.3 / **6.3.1** | ✅ 补齐 OwnerChanged / 8/9/10 行为；★`SameIpMark` 的 `same_ip_with[]` 基线未解到座位，逐座位角标按 **C-09** 补齐，补齐前只显房间级提示条 |
+| 12 | 房间事件推送 | `0x1048`（**11 类**：`PlayerJoin=1`…`RoomDismiss=10`、`RoomTimer=11`，含 `AskLeave=8` / `KickSuggest=9` 防占座单步直出） | Toast / 提示条 + 座位标记同步 + 三段式降级交互 | 6.3 / **6.3.1** | ✅ 补齐 OwnerChanged / 8/9/10/11 行为；★`SameIpMark` 的 `same_ip_with[]` 基线未解到座位，逐座位角标按 **C-09** 补齐，补齐前只显房间级提示条 |
 | 13 | **房间基本信息 + 用将 / 用牌** | `roomInfo`（实测 11 键：`room_id/mode_id/seat_count/max_players/play_time_sec/label/locked/owner_seat/is_same_ip/allow_chat/allow_spectate`）；房间状态另取 `roomList` 行的 `state/encrypted` 与 `roomQueried` 的 `state`，**`roomInfo` 内无 `state`/`encrypted` 键**；★`hero_packs[]/card_packs[]` 是插件 `sanguosha_rooms.json` 的**系统锁定项**但协议 `GameConfigBrief`/`QueryRoomRsp`/`ModeInfo` **均不下发**，登记 **S-12** | **`RoomPage` 顶部 `RoomInfoBar`（含「用将 / 用牌」徽标段，点击开只读 `PackPanel`）+ 模式大厅右上「将池」** | **6.3.1 / 4.5.3 B** | ✅ 包清单先用本地规则镜像降级并明确标注，S-12 后只换绑定 |
 | 14 | 配置变更回执 | `roomConfigUpdated` | 信息条即时刷新 + 非房主只读 | **6.3.1** | ⚠️→✅ |
 | 15 | 旁观 | `sanguosha_rooms.json` 标 `allow_spectate.user_editable=true`，`0x1046` 房主可改且 `ConfigChanged` 回执生效；但插件**无旁观席位 / 旁观加入链路**（框架 `JoinRoom` 只入座、`RoomListResponse` 无旁观字段、插件无 spectator 通道），登记服务端待补 **S-11** | 房间行「旁观」**禁用态** + 说明 Toast；房主配置面板「允许旁观」开关**置为可改**，并注明「仅改配置，旁观入口待服务端补齐」 | 4.5.3 B / 6.3.1 / V6-11 | ✅ 不做假入口 |
@@ -2330,7 +2330,7 @@ UserArea  : (0, H - userH,  W,        userH)     ← 独占整行，横跨含聊
 | 18 | 竞技场 | `0x108x`（服务端未注册） | 大厅「竞技场」页签 → **`ArenaSoonPanel` 漂亮占位画面**（7.2，与 `MatchPage` `comingSoon` 同源） | 7.2 | ✅ 计划延后，不实现匹配交互 |
 | 19 | 公告 / 排行 / 昵称资料 / 版本 | `0x1020/1022` `0x1060/1062` `0x1000/1002/1004` `0x1008` | 公告页 / 排行页 / 个人中心 / 连接后自动 | 5.2 / 5.3 / 5.4 / 6.4 | ✅ |
 
-服务端全部已实现能力均有 UI 入口；补齐 **#4 加密房密码透传（C-07）与建房参数进房后落地（C-11 / S-13）、#5 加密房加入密码弹窗、#6 快速加入 category 语义与「无房不自动建房」（C-08）、#12 的防占座三段式、倒计时广播达标（D-02 / S-14 / C-12）与同 IP 逐座位降级（C-09）、#13 房间基本信息条与用将 / 用牌徽标（S-12）、#14 配置回执刷新、#15 旁观事实校正**；点将禁将 / 武将包 / 卡牌包 / 等级 / 积分 / 防作弊 / VIP **由服务端管理员在 `sanguosha_rooms.json` 统一设定**，普通场**永久不提供用户入口**（S-15 只在服务端执行、不增控件；6.1.0 / 6.2），人机对战的用户入口另见 7.1.2；#15/#16/#18 为「有能力但不做假入口」的明确登记，不是遗漏。★**人机对战不需要任何房间类入口**（7.1）；官方大厅的公会筛选 / 频道玩家列表 / 商城 / 卡牌阅览 / 战功等运营位，主框架无原生业务模块、插件需新增完整业务链路（非补字段级），本期一律不做点不动的假入口。
+服务端全部已实现能力均有 UI 入口；补齐 **#4 加密房密码透传（C-07）与建房参数进房后落地（C-11 / S-13）、#5 加密房加入密码弹窗、#6 快速加入 category 语义与「无房不自动建房」（C-08）、#12 的防占座单步直出、倒计时广播达标（D-02 / S-14 / C-12）与同 IP 逐座位降级（C-09）、#13 房间基本信息条与用将 / 用牌徽标（S-12）、#14 配置回执刷新、#15 旁观事实校正**；点将禁将 / 武将包 / 卡牌包 / 等级 / 积分 / 防作弊 / VIP **由服务端管理员在 `sanguosha_rooms.json` 统一设定**，普通场**永久不提供用户入口**（S-15 只在服务端执行、不增控件；6.1.0 / 6.2），人机对战的用户入口另见 7.1.2；#15/#16/#18 为「有能力但不做假入口」的明确登记，不是遗漏。★**人机对战不需要任何房间类入口**（7.1）；官方大厅的公会筛选 / 频道玩家列表 / 商城 / 卡牌阅览 / 战功等运营位，主框架无原生业务模块、插件需新增完整业务链路（非补字段级），本期一律不做点不动的假入口。
 
 ### 6.2 建房（F-09）—— 身份局普通场
 
@@ -2396,7 +2396,7 @@ UserArea  : (0, H - userH,  W,        userH)     ← 独占整行，横跨含聊
 - **改配置**（F-16）：`updateRoomConfig(patch)`（0x1046）→ `roomConfigUpdated`。数值字段 `0`=不改、三态字段 `-1`=不改。系统锁定键改之回 `10001`，越界回 `10002`（附 min/max）→ UI 必须显示具体越界范围。★2026-11-16 用户红线：**房间参数创建后只读不可再改**——本 API 仅作为 S-13 建房参数落地的兼容补发通道（`maybeApplyCreateConfig` 比对服务端真实值后按需补发），**UI 不再暴露任何编辑控件**；服务端不得锁死该消息（它是建房参数落地兼容通道）。
 - **踢人**（F-17）：`kickPlayer(seat)`（0x104E）→ `playerKicked`；禁踢自己回 `CannotKickSelf(2016)`，UI 隐藏自己的踢人按钮。
 - **开局**（F-18）：`startGame()`（0x1044）。失败分支：不满员 `2015`、终检失败 `10020`（身份配比缺失/卡包武将包无效）。
-- **房间事件提示**（F-19）：`roomEvent(evt)` 覆盖 `0x1048` **全集 10 类** —— `PlayerJoin=1/PlayerLeave=2/PlayerReady=3/PlayerKicked=4/OwnerChanged=5/SameIpMark=6/ConfigChanged=7/AskLeave=8/KickSuggest=9/RoomDismiss=10`；`ownerChanged(seat,isSelf)`、`roomDismissed()` → Toast/提示条。
+- **房间事件提示**（F-19）：`roomEvent(evt)` 覆盖 `0x1048` **全集 11 类** —— `PlayerJoin=1/PlayerLeave=2/PlayerReady=3/PlayerKicked=4/OwnerChanged=5/SameIpMark=6/ConfigChanged=7/AskLeave=8/KickSuggest=9/RoomDismiss=10/RoomTimer=11`；`ownerChanged(seat,isSelf)`、`roomDismissed()` → Toast/提示条。
 - ★**防占位单步直出**（2026-11-16 用户红线修订，替代三段式；服务端 `plugin_main.cpp::step_degrade()` → `push_anti_squat()`；客户端 `onRoomEventPush` 只对 1/2/3/4/5/6/7/10 改状态，**8/9 由 `roomEvent(int)` 信号原样透出**，QML 直接监听即可，零 `GameClient` 契约改动）：
   > 用户原话：「倒计时满后踢出房间，应该直接踢出，然后给个提示就行，怎么还要弹出对话框，再给用户操作时间？」——**倒计时归零 → 一步直接移出 + 提示，不弹对话框、不给操作时间**。
 
@@ -2558,7 +2558,7 @@ UserArea  : (0, H - userH,  W,        userH)     ← 独占整行，横跨含聊
 | V6-2 | 建房字段契约 | 见本节 | 抓包确认 `CreateRoomRequest` 的 `category` / `label` / `metadata` 符合 6.2 cfg 契约表；`metadata` 含 `mode_id/seat_count/play_time_sec` 三键且 ≤4KB；`label` 含 `;mode=` 子串 | 自动+人工 |
 | V6-3 | 8 人建房→准备→开局 | 见本节 | 8 个 GUI 客户端（或 1 GUI + 7 无头）完成建房/加入/准备/开局，房主开局按钮状态随 `allReady` 正确 | 自动+人工 |
 | V6-4 | 房主功能 | 见本节 | 改配置（成功/系统锁定 `10001`/越界 `10002` 三种）、踢人（成功 + 踢自己 `2016`）、开局（成功 + 不满员 `2015`）全部按预期提示 | 自动+人工 |
-| V6-5 | 房间事件（10 类全集） | 见本节 | 加入 / 离开 / 准备 / 被踢 / 房主转移 / 同 IP / 配置变更 / `AskLeave` / `KickSuggest` / `RoomDismiss` 十类均有正确提示；房主转移后 UI 房主标记同步；`AskLeave` 触发自动离场、`KickSuggest` 提供踢人快捷入口、`RoomDismiss` 回模式大厅 | 自动+人工 |
+| V6-5 | 房间事件（11 类全集） | 见本节 | 加入 / 离开 / 准备 / 被踢 / 房主转移 / 同 IP / 配置变更 / `AskLeave` / `KickSuggest` / `RoomDismiss` / `RoomTimer` 十一类均有正确提示；房主转移后 UI 房主标记同步；`AskLeave` 触发自动离场、`KickSuggest` 提供踢人快捷入口、`RoomDismiss` 回模式大厅、`RoomTimer` 双端同步倒计时 | 自动+人工 |
 | V6-6 | 离开确认 | 见本节 | 对局中点击离开弹出逃跑警告；房间中离开正常 | 自动+人工 |
 | V6-7 | 排行榜 | 见本节 | Top100 + 自己 + ±5 三块正确；人为造同分账号，名次连续不并列 | 自动+人工 |
 | V6-8 | 座位表完备 | 见本节 | 一局中随机抽查，座位行的 `hp/maxHp/heroName/kingdomName/equipSlots/judgeArea/状态位` 与服务端 `PlayerPublicInfo` 一致 | 自动+人工 |
@@ -2567,10 +2567,10 @@ UserArea  : (0, H - userH,  W,        userH)     ← 独占整行，横跨含聊
 | V6-11 | 房间名不透出内部子串 | 抽查 `label` 带 `;mode=` 的房间 | 浮层只显示自定义房名；「旁观」为禁用态；选中行金描边；状态字为朱砂色 | 人工 |
 | V6-12 | **首页入口按钮对标** | 逐项核对 6.1.1 布局公式与状态矩阵（四档窗口） | 画面中央大类大按钮（金框 + 书法大类名 + 场次小字）+ 右侧竖排 **4 枚**玉牌功能列（对局录像 / 公告 / 排行榜 / 设置，**无音量、无退出登录**）+ 顶部公告横幅（无红印章，**与玩家资料卡同一行居顶、无外框、首帧即有正文**）+ 左上个人中心卡（**无账号 ID / 服务器 / 退出登录**）；hover/按下/选中/禁用四态正确、按下不缩尺寸、**所有按钮（含次按钮）hover 有可见反馈**、图标按钮 hover 只上浮不挂文字气泡；1024×640 下玉牌副标题走省略号不切半字；`0x1040` 增减模式时按钮 / 页签数量自动变化 | 自动+人工 |
 | V6-13 | **房间基本信息条** | 建房 / 进房 / 房主转移 / 同 IP / 关聊天五种场景 | 房名（无 `;mode=`）、房号、模式、人数、出牌时长、房主金徽、状态、聊天/旁观允许态、同 IP 角标全部与 `roomInfo` 一致（**全部落在右栏只读「房间信息」卡**，标题栏只留公告横幅）；`roomConfigUpdated` 后 1 秒内刷新；★**房间参数创建后只读**：无任何编辑控件、无「应用配置」、无独立「房间设置」假入口（2026-11-16）；标题栏右侧 = 「设置」图标（真实导航设置子页）+「返回」文字按钮，无 `home` 图标、无第二处离开入口 | 自动+人工 |
-| V6-14 | **服务端能力全覆盖** | 按 6.1.2 表逐项点一遍，并以插件 `kHandlerTable` / `RoomEventCode` / `PveEventCode` 反查 | 19 项均有对应 UI 入口或明确的「不做假入口」登记；`0x1048` 10 类事件（含 8/9 防占座）、5 条 `debug_tools` 消息、20 条 handler 全部落位；无点不动的按钮、无缺失展示字段 | 人工 |
+| V6-14 | **服务端能力全覆盖** | 按 6.1.2 表逐项点一遍，并以插件 `kHandlerTable` / `RoomEventCode` / `PveEventCode` 反查 | 19 项均有对应 UI 入口或明确的「不做假入口」登记；`0x1048` 11 类事件（含 8/9 防占座、11 房间倒计时）、5 条 `debug_tools` 消息、20 条 handler 全部落位；无点不动的按钮、无缺失展示字段 | 人工 |
 | V6-15 | **PVE 开始入口** | 从大厅「人机对战」页签点「开始对战」到进 `HeroPickPage` | 点「开始对战」直接 `createPveSessionWithConfig`；全程无建房 / 加入 / 准备 / 房主 / 房间号 UI；人数与时长取本地默认值，「对战设置」可改 | 自动+人工 |
 | V6-16 | **加密房完整链路（C-07）** | 房主勾「设为加密房」填密码建房 → 另一客户端在房间行单击加入 → 分别输正确 / 错误 / 超 32 字节密码 | 抓包确认 `CreateRoomRequest` 带 `encrypted=true` 与 `password`，`roomList` 该行 `encrypted=true` 且显锁徽；正确密码入房、`WrongPassword` / `PasswordTooLong` 给中文提示且不跳页；密码不出现在 `label` / `metadata` / 日志 / 房间列表文案；`MockGameClient` 行为一致 | 自动+人工 |
-| V6-17 | **房间行状态与禁用规则** | 构造 `state=0/1`、`locked=true`、`encrypted=true` 四类房间 | 「等待中」朱砂字；`state=1` 显「游戏中」、`locked=true` 显「已锁定」且两者「加入」`disabled`；加密行显金锁徽并弹密码框；「旁观」恒禁用且给说明；选中行 2dp 金描边 | 自动+人工 |
+| V6-17 | **房间行状态与禁用规则** | 构造 `state=0/1`、`locked=true`、`encrypted=true` 四类房间 | 「等待中」朱砂字；`state=1` 显「游戏中」、`locked=true` 显「已锁定」且两者「加入」`disabled`；加密行显金锁徽并弹密码框；★「旁观」入口**仅当该房 `allow_spectate=true` 时显示**（显示时为禁用态并给说明），`false` 或字段缺失时**不显示**（第 13 章 EXP-07）；选中行 2dp 金描边 | 自动+人工 |
 | V6-18 | **快速加入 category（C-08）** | 大厅同时存在非加密 PREPARING 房、加密房、PLAYING 房，点「快速加入」并抓包 | 请求体 `category="sanguosha_identity"`（**不是 label、不是空串**）；只加入非满 / 非加密 / 未锁 / PREPARING 房；无可加入房时给中文提示且不卡大厅 | 自动+人工 |
 | V6-19 | **用将 / 用牌只读卡与 S-12 换绑定** | 核对右栏 `packCard` 与 `PackPanel`；再让服务端在 `0x1042` 增 `hero_packs[]/card_packs[]`（Mock 等价假字段） | S-12 前显「标准武将 · 标准牌 + 标准EX」并带「本地规则基线」标注，与 `sgs_core/data` 的 `pack` 一致；S-12 / C-10 后只换绑定，**QML 页面 diff 为空**；不出现点将 / 禁将 / 选包编辑 | 自动+人工 |
 | V6-20 | **同 IP 逐座位达标（C-09，官方形态）** | 两个同 IP 客户端先后入房，先测并行期降级、再测达标态 | 降级态只显房间级「存在同 IP 玩家」提示条、不指向具体座位；**达标态**：朱砂「同 IP」条**叠在玩家图片（头像区）之上**，与 `same_ip_with[]` 一致，且不与 `ReadySeal` 重叠；两种形态都不做限制、不误标未知 IP；**不得以降级态交付** | 自动+人工 |
@@ -4173,13 +4173,14 @@ apps/sgs_qt/qml/
 - **画面 tab（主题选择，3.8.7）**：下拉列出 `resources/theme/*.json` 与 `SGS_ART_DIR/theme/*.json`，**选择后即时生效**，不重启、不重建对局；旁边显示当前配色预览卡（取 3.8.6 的 `bg.base / gold / card.paper` 三色）；含 `reduceMotion` 开关、视口与缩放因子说明。
 - **录像 tab**：录像开关（`recordEnabled` + `recordDir()` 目录）+ 「打开录像列表」（走 4.5.7「先选文件」链路）。
 - **连接 tab**：服务器列表入口（跳 `ServerSelectPage` 的「添加 / 编辑 / 删除 / 重新读取配置」，与 4.5.1 共用同一个 `servers.json`；★设置页**不另存一份服务器条目**）、连接默认值、外部资源目录（`SGS_ART_DIR`）、窗口/缩放说明。
-- **账号安全 tab**：**① 账号信息**（账号 / 积分 / 账号 ID / 服务器，账号 ID 来自 `queryProfile(0)`，只在切到本 tab 时拉一次）；**② 修改密码**（旧密码 / 新密码 / 确认密码 +「确认修改」+ 失败码说明）→ `changePassword()`（框架 0x0016）；改密成功后 token 吊销并强制重登（5.3）；**③ 会话**（切换服务器 / 退出登录）。★**本 tab 是账号与安全的唯一承载处**：首页玉牌、玩家资料页都不再放这些入口；改密表单必须走标准窗体布局（标签列宽按字号反算 + 标签 `elide` + 输入框固定上限宽），否则「确认密码」会被右侧输入框盖掉（V5-21a）。
+- **账号安全 tab**：**① 账号信息**（账号 / 积分 / 账号 ID / 服务器，账号 ID 来自 `queryProfile(0)`，只在切到本 tab 时拉一次）；**② 修改密码**（旧密码 / 新密码 / 确认密码 +「确认修改」+ 失败码说明）→ `changePassword()`（框架 0x0016）；改密成功后 token 吊销并强制重登（5.3）；**③ 会话（退出登录）**。★**本 tab 是账号信息与安全（改密 / 退出登录）的唯一承载处**；**「切换服务器」唯一入口在「连接」tab**（2026-11-16 用户定稿：服务器切换属于连接配置，不放在账号安全里，避免两处入口）；首页玉牌、玩家资料页都不再放这些入口；改密表单必须走标准窗体布局（标签列宽按字号反算 + 标签 `elide` + 输入框固定上限宽），否则「确认密码」会被右侧输入框盖掉（V5-21a）。
 - ★**心跳间隔与超时不提供设置项**（12.2 配置一致性红线：写入 `client_config.json`，不允许覆盖）；服务器条目走 `servers.json`，其余 UI 偏好走 `QSettings` 持久化，切换主题 / 音量不重发任何协议。
 
 ### 11.4 多分辨率与自适应（F-51）
 
-- 基线 1280×800；所有尺寸经 `SgsTheme` 缩放；窗口可最大化/全屏；最小可用尺寸 1024×640（低于该值提示）。
+- 基线 1280×800；所有尺寸经 `SgsTheme` 缩放；窗口可最大化/全屏（`F11` / `Alt+Enter` 切换全屏，最大化走系统标题栏）；最小可用尺寸 1024×640（低于该值提示）。
 - 字体：中文优先内嵌字体（`resources/fonts/`），缺失回落系统字体（无头 / 服务器环境常见缺中文字体，需显式兜底）。
+- **渲染后端自动降级（2026-11-18 补）**：启动时探测桌面 OpenGL 是否**真正可用**（`QOpenGLContext` 可创建、离屏表面可 `makeCurrent`、GL 版本 ≥ 2.0、非 `GDI Generic`）。可用 → `QQuickWindow::setSceneGraphBackend("opengl")`（硬件加速）；不可用（远程桌面 / 虚拟机 / 弱显卡 / 缺 WGL·EGL）→ **自动回退 `"software"`（CPU 软件光栅）**，绝不硬撑导致黑屏或挂起。手动覆盖 `SGS_RENDER_BACKEND=opengl|software|auto`（默认 `auto`）；`--dump-render` 输出 `render.opengl / render.gl.version / render.backend / render.reason`，`--dump-shot` 同时输出实际 `shot.api` 供验收脚本互相印证。
 
 #### 11.4.1 自适应落地分工
 
@@ -4198,9 +4199,9 @@ apps/sgs_qt/qml/
 | 内部响应式 | `s = clamp(min(W/1280,H/800),0.80,1.60)` 只管字号/描边/圆角/图标；`SgsTheme.dp()` 单一入口；手牌区弹性列 + 层叠重叠压缩（8.5.1）；座位 `seatW` 按视口 + `stage` 禁入矩形实时求解（8.1.3） | ✅ 已定义，内部元素能随区域尺寸重排 |
 | 宽高比保护 | `W/H>2.0` 留 letterbox；`W/H<1.25` 座位切 2 排降级（4.5.5 断点表） | ✅ 已定义 |
 | 窗口行为 | 最大化 / 全屏 / 拉伸走同一套公式，不做全屏专用布局；字体缺中文回落（11.4.1 / V11-6） | ✅ 已定义 |
-| **高 DPI 缩放** | `apps/sgs_qt/main.cpp` 目前**只有** `QGuiApplication app(argc, argv)` + 暴露单例 + 加载 QML，**未设置** `Qt::AA_EnableHighDpiScaling` / `Qt::AA_UseHighDpiPixmaps` | ❌ **必补（3.1 / F-78 / V3-22 / V11-10）**：Windows 125%/150%/200% 与 2K·4K 屏会物理尺寸偏小、文字发虚 |
+| **高 DPI 缩放** | `apps/sgs_qt/main.cpp` 已在构造 `QGuiApplication` **之前**设置 `Qt::AA_EnableHighDpiScaling` / `Qt::AA_UseHighDpiPixmaps`，并用 `PassThrough` 舍入策略（125% / 150% 不被四舍五入）；渲染后端探测与软件回退见 11.4 | ✅ **已实现并验收**（3.1 / F-78 / V3-22 / V11-10 / V11-13） |
 
-> **结论**：桌面端不同尺寸的**自适应设计已完备**，只差 `main.cpp` 两行高 DPI 属性即可闭环；本期先按桌面端验证，符合当前项目进度。
+> **结论**：桌面端不同尺寸的**自适应设计已完备**；高 DPI 属性、全屏快捷键与渲染后端自动降级均已落地并通过自动验收，本期先按桌面端验证，符合当前项目进度。
 
 **B. 后期编译成移动端应用：架构无障碍，工程与交互有 8 项待办**
 
@@ -4215,7 +4216,7 @@ apps/sgs_qt/qml/
 | 5 | **触摸交互** | 交互全部是「点牌 → 点目标 → 确定」，无长按拖牌、无长按看描述、无滑动手势（8.9 已登记预留） | 补 `DragHandler` 等价手势，**走同一条 `answerAsk()`**，不新写规则 |
 | 6 | 返回键 / 安全区 / 键盘 | 无 Android back 键映射、无刘海/安全区 `Screen` 适配、无虚拟键盘遮挡输入框处理 | 补返回键二次确认（对局中=逃跑，4.5.5）、安全区 padding、输入框避让 |
 | 7 | 资源与字体 | `resources.qrc` 内嵌中文字体、`images/heroes/**` 大图、音频；移动端包体积与内存预算未评估；`SGS_ART_DIR` 外部目录在移动端应用私有目录中的路径不同 | 补资源分级裁剪、`assets:/` 查找分支（G-07 的 `sgs_find_data_file` 增一级） |
-| 8 | 音频后端 / 高 DPI | 移动端音频焦点、来电打断、采样率后端未处理；`devicePixelRatio` 2–3 | 补音频焦点与 `AA_EnableHighDpiScaling`（桌面端同补） |
+| 8 | 音频后端 / 高 DPI | 移动端音频焦点、来电打断、采样率后端未处理；`devicePixelRatio` 2–3 | 补音频焦点；高 DPI 属性桌面端已落地，移动端按平台复核 |
 
 **C. 本期不改实现计划，只落 5 条预留约束**（防止后期大改程序）
 
@@ -4243,6 +4244,7 @@ apps/sgs_qt/qml/
 | V11-10 | **高 DPI 桌面适配** | 100% / 125% / 150% / 200% 缩放 + 双屏混合 DPI | `main.cpp` 已设 `AA_EnableHighDpiScaling` / `AA_UseHighDpiPixmaps`；四区几何按逻辑像素、文字清晰、无物理像素字面量 | 自动+人工 |
 | V11-11 | 桌面响应式内部元素 | 四档窗口逐项测量手牌区/座位卡/大类大按钮/房间浮层/按钮组 | 内部元素随区域重排（弹性列、层叠压缩、seatW 重算、断点降级），无截断、无重叠、无写死 px | 自动+人工 |
 | V11-12 | 移动端预留纪律（静态审查） | 审查 QML 是否含物理像素 / 鼠标专属 / 硬编码坐标 | 命中 0；拖牌等价手势与四个资源入口已登记；本期**不要求**移动端可运行 | 自动+审查 |
+| V11-13 | **渲染后端自动降级** | 分别在「有可用 OpenGL」与「无 OpenGL（远程桌面 / 弱显卡）」环境启动；再用 `SGS_RENDER_BACKEND=opengl/software` 覆盖 | `--dump-render` 的探测结论与最终后端自洽：GL 可用 → `opengl`（硬件加速）；不可用 → `software`（CPU 光栅）且能正常出帧；覆盖值生效；全程不黑屏、不挂起 | 自动 |
 
 ---
 
@@ -4257,7 +4259,7 @@ apps/sgs_qt/qml/
 ### 12.2 功能
 
 - 打开文件（`*.sgsr`）：三版本（client/core/proto）**任一不匹配即拒绝加载并提示升级**（12.5），不提供降级策略。
-- 播放控制：播放/暂停、倍速（0.5/1/2/4/8×）、单步（逐事件）、按回合跳转（`TurnChangeEvt` 建索引）。
+- 播放控制：播放/暂停、倍速（0.5/1/2/4/8×）、单步（逐帧推进，1 帧 = 录像中的 1 条消息，含 Ask / 快照等控制帧）、按回合跳转（`TurnChangeEvt` 建索引）。
 - 状态呈现：逐帧驱动 `apply_start/apply_event/apply_snapshot/apply_seat_state` 四件套，**回放不联网、不重新结算**。
 - 校验：每帧比对 `state_fp`，**首个不匹配帧立即中止**并输出 `seq + 期望 fp + 实际 fp`。
 - 导出：JSON 战报（12.5）。
@@ -4267,7 +4269,7 @@ apps/sgs_qt/qml/
 
 | 编号 | 验收项 | 方法 | 通过判据 | 自动/人工 |
 |---|---|---|---|---|
-| V12-1 | 回放一致 | 见本节 | 用 GUI 录制一局（普通场 + PVE 各一），查看器回放**每帧 `state_fp` 100% 匹配** | 自动+人工 |
+| V12-1 | 回放一致 | 见本节 | 用客户端录制一局（GUI，或共用同一 `GameClient` 录制实现的无头端；普通场 + PVE 各一），查看器回放**每帧 `state_fp` 100% 匹配** | 自动+人工 |
 | V12-2 | 控制功能 | 见本节 | 播放/暂停/5 档倍速/单步/回合跳转全部正确，跳转后状态与顺序播放一致 | 自动+人工 |
 | V12-3 | 版本门禁 | 见本节 | 改 `SGS_CORE_VERSION` 后重新编译，打开旧录像被拒绝并提示升级 | 自动+人工 |
 | V12-4 | fp 失配中止 | 见本节 | 人为损坏一帧 payload，回放在该帧中止并输出 seq 与两个 fp | 自动+人工 |
@@ -4308,18 +4310,27 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 |---|---|---|---|---|
 | **新增武将（同包扩充）** | `heroes_standard.json` 加条目 | 加图 `images/heroes/<pack>/<id>__<pack>.png` | 改任何 QML / 改 `GameClient` | **仅加图**（无图也能跑，走占位） |
 | **新增武将包（风/火/林/山/SP）** | 新 `heroes_<pack>.json` + 技能注册 + `hero_packs` 加键 | 加图目录 `images/heroes/<pack>/`；数据文件随 `sync_sgs_core.sh` 自动进客户端 | 在 QML 里写死任何武将名/技能名 | **仅加图 + 加数据** |
-| **界限突破（同名武将新版本）** | `hero_id` 升级 `<base>@<pack>`；`hero_version_policy`；录像 `fmt_version` 2→3 | `heroImagePath()` 已按 `@`→`__` 映射，**零改动**；选将页按 policy 显示版本标签 | 把 `guanyu@jxts` 错映射到 `guanyu@standard` 的图（EXP-04 专测） | **仅加图** |
+| **界限突破（同名武将新版本）** | `hero_id` 升级 `<base>@<pack>`；`hero_version_policy`；录像 `fmt_version` 2→3 | `SgsArtProvider::findHeroFile()` 已按 `@`→`__` 映射到 `images/heroes/<pack>/<base>__<pack>.png`，**零改动**；该包无图时占位显示（中文名 + 势力），**不回退 `standard` 图**；选将候选由**服务端按 `hero_version_policy` 下发**，客户端不自行判断版本，候选中文名自带版本（如「关羽·界限突破」），选将页 `Text.Fit` 完整显示不截断 | 把 `guanyu@jxts` 错映射到 `guanyu@standard` 的图（EXP-04 专测） | **仅加图** |
 | **新增卡牌（同包扩充）** | `cards_standard.json` 加条目 | 加图 `images/cards/<pack>/<code>.png` | 改 `CardFrame` | **仅加图** |
 | **新增卡牌包（军争等）** | 新 `cards_<pack>.json` + 效果注册 + `card_packs` 加键 | 加图目录 `images/cards/<pack>/`；新卡牌描述随 `cards_desc_*.json` 同步 | 在 QML 里按 `code` 写 `switch`（应一律走 `nameCn`） | **仅加图 + 加数据** |
-| **新增装备类型/槽位** | 新增 `CardType` 枚举值 | `EquipSlotView` 的槽位表由 `CardType→EquipSlot` 映射表驱动，加一行映射 | 在 QML 里写死 5 个槽 | **加一行映射**（若现为写死则属缺陷，见 V13-1） |
-| **新增势力（晋/神/魔）** | `sgs::Kingdom` 已有 6 值；proto 需补枚举（S-6） | `SgsTheme` 势力色表加一项 | 让未知势力崩溃/错位 | **加一行色值**（未加则显示"?"灰底，不崩） |
+| **新增装备类型/槽位** | 新增 `CardType` / `EquipSlot` 枚举值并扩容 `equip_slots` | `EquipSlotView` 按后端 `equipSlots` **数组长度渲染**，槽位徽标取每槽 `slotLabel`；`GameClient` 的槽数由 `sizeof(ps.equip_slots)` 推导，标签表用 `static_assert` 与核心槽数对齐——新增槽＝核心枚举加一行 + 客户端标签表加一行 | 在 QML 里写死槽数与槽位标签 | **核心加一行枚举 + 客户端加一行标签**（数量不一致编译期报错） |
+| **新增势力（晋/神/魔）** | `sgs::Kingdom` 已有 6 值；proto 需补枚举（S-6） | `SgsTheme.kingdomColorTable` 加一项（所有显示势力处统一走 `kingdomColor()`，未登记回落 `color.disabled` 灰底）；数据层由 `client_extra_data.cpp::kingdomDisplay()` 对未知势力回落「?」，座位/武将框的势力字取 `kingdomName` 首字，数值徽标走 `SgsIcons.kingdomGlyph()`（未登记返回空串，不崩） | 让未知势力崩溃/错位 | **加一行色值**（未加则显示"?"灰底，不崩） |
 | **新增 Ask 类型** | AskType 末尾追加 | 落 `GenericAskPanel`；**可选**再登记专用面板 | 让未知类型渲染空白 | **零改动**（可选优化） |
 | **新增事件码** | `EVT_*` 追加 | `FxRegistry` **可选**登记；未登记自动忽略 | 让未知事件报错 | **零改动**（可选优化） |
-| **新增玩法模式（1v1/欢乐成双）** | 新 `mode_id` + `IModeRules` 实现 + `GameMode` 注册 | 模式列表自动出现（0x1040 驱动）；`SeatRing` 按 `seat_count` 自适应；新流程（禁将/换将）落 `GenericAskPanel` | 在 QML 里 `if (modeId == "xxx")` 做布局分支 | **零到极少**（布局走 seat_count，不走 mode_id） |
-| **新增身份（如 3V3 的先锋/大将）** | `RoleId` 追加 | `RoleBadge` 身份色表加一项 | 写死主/忠/反/内四色 | **加一行色值** |
+| **新增玩法模式（1v1/欢乐成双）** | 新 `mode_id` + `IModeRules` 实现 + `GameMode` 注册 | `0x1040` 模式清单自动出现（无需改 QML/C++）；在 `resources/config/mode_ui.json` 增一行场次配置（`category` / `shortName` / `order` / `roomCategory` / `exposed`），大厅页签即由该配置展开；`SeatRing` 按 `seat_count` 自适应；新流程（禁将/换将）落 `GenericAskPanel` | 在 QML 里 `if (modeId == "xxx")` 做布局分支 | **仅加一行数据配置**（布局走 seat_count，不走 mode_id） |
+| **新增身份（如 3V3 的先锋/大将）** | `RoleId` 追加 | 四处**纯数据表**各加一行：`RoleBadge._roleColors`（底色）、`SgsIcons.roleGlyph()/roleName()`（单字与全名，未登记回落「？/未知」）、`ResultPage._roleTable`（结算身份名/色）、`i18n.js::roleNameMap`（战报文案） | 写死主/忠/反/内四色，或在布局里按身份分支 | **加四行表项**（均为数据，不改布局） |
 | **新增结算维度（新胜负方）** | `winner_side` 追加 | 结算页文案表加一项 | 写死四种胜负 | **加一行文案** |
 
 **★红线（本表通用）**：UI 侧**任何** `switch/if` 都不得基于**游戏内容**（具体武将 id、卡牌 code、模式 id、技能 id）分支；只允许基于**结构**（`seat_count`、`ask_type`、枚举值、是否为空）分支。违反即为"数据驱动准则"被破坏，评审直接打回。
+
+**数据目录扩展的自动聚合（一次性落地，后续加包零改动）**：
+
+- `modules/game/src/client_extra_data.{h,cpp}` 在 `sgs_load_game_data()` 之后扫描数据目录：
+  - `heroes_*.json`（跳过 `heroes_standard.json`）→ 追加进 `heroCatalog()`；`heroInfo()` / `heroSkills()` 对新增包与 `guanyu@jxts` 这类版本化 id 生效，并按 `<base>` 回落基础武将的名字 / 势力 / 血量；
+  - `cards_*.json`（跳过 `cards_standard.json` 与 `cards_desc_*`）→ 计入 `cardCountOfPack()`；
+  - `cards_desc_*.json`（跳过 `cards_desc_identity.json`）→ 供 `cardDesc()` 拼 tooltip，缺描述时 UI 降级为只显牌名。
+- 以上仅为 `GameClient` / `MockGameClient` **共用**的内部聚合层，**不进协议、不改公共契约**；新增包只加数据文件与图，QML 零改动。
+- C-08 建房 / 快速加入的 `category` 由 `config/mode_ui.json` 的 `roomCategory` 字段声明（`SgsModeUiPolicy::roomCategoryOf()` 读取）；PVE 模式 id 由白名单结构推导（`defaultPveModeId()`：非 `placeholder` 且未暴露 `roomName`），QML 不得写死 `"sanguosha_identity"` / `"identity_pve"`。
 
 ### 13.2 无头端（`sgs_headless`）扩展落地清单
 
@@ -4329,8 +4340,8 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 
 | 能力 | 载体 | 说明 |
 |---|---|---|
-| 自动对局 `--auto-play` | `AutoPlayDriver`（424 行） | 自动应答所有 Ask |
-| 房间流程 `--room-role host/guest` | `RoomFlowDriver`（245 行） | 建房/加入/准备/开局 |
+| 自动对局 `--auto-play` | `modules/game/src/auto_play_driver.cpp`（`AutoPlayDriver`） | 自动应答所有 Ask |
+| 房间流程 `--room-role host/guest` | `modules/game/src/room_flow_driver.cpp`（`RoomFlowDriver`） | 建房/加入/准备/开局 |
 | 批量武将测试 | `tests/batch_heroes.py` | 按武将批量跑局 |
 | 判定测试 | `tests/judge.py` + `golden_cases.json` | 黄金用例 |
 | 回放对拍 `--replay` | `modules/replay` | 逐帧 `state_fp` 对拍 |
@@ -4354,7 +4365,7 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
    · 已有属性自动可见；新能力追加绑定
    · ★若该能力"无头有但 GUI 不该有"（如批量跑局），GUI 不绑即可
    ↓
-④ 两端契约一致性脚本断言（14.x）
+④ 两端契约一致性脚本断言（`tests/check_s10_ch13.py`，由第 14 章回归清单统一执行）
    · GameClient 与 MockGameClient 签名一致
    · 无头回归不回归
 ```
@@ -4373,7 +4384,7 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 | 新增卡牌 | `golden_cases.json` 加该卡的判定用例 | |
 | 新增技能 | `judge.py` 的 L1/L2/L3 断言按 `skill_id` 归因（事件已带 `skill_id`，见 T-2） | **零改动**即可归因 |
 | 新增 Ask 类型 | `AutoPlayDriver` 加该类型的应答策略（**取首项**为默认） | 不加则落默认策略，可能非最优但不崩 |
-| 新增玩法模式 | `RoomFlowDriver` 加 `--mode <mode_id>` 支持；`tests/` 加该模式的回归局 | ★1v1/欢乐成双的**禁将/换将**流程需 `AutoPlayDriver` 专门支持 |
+| 新增玩法模式 | `apps/sgs_headless/main.cpp` 的 `--mode <mode_id>` 接受任意 id，解析后经 `GameClient::setModeId()` / `RoomFlowDriver::setModeId()` 下发（驱动本身不解析 CLI）；`tests/` 加该模式的回归局 | ★1v1/欢乐成双的**禁将/换将**流程需 `AutoPlayDriver` 专门支持 |
 | 新增协议字段 | `sgs_decode_*` 系列解码同步；`--replay` 对拍仍须 100% | |
 | 观战（S10） | 新增 `--spectate <roomId>` 角色；**不参与 Ask**（服务端对旁观者回 10024） | 复用 `AutoPlayDriver` 的空实现即可 |
 
@@ -4388,7 +4399,7 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 | **① 单一实现处** | 所有能力只在 `modules/game` 实现，无头与 GUI 都是调用方 | 无头加了能力，GUI 没有 → 两套逻辑分叉 |
 | **② 契约只增不改** | 属性/信号/`Q_INVOKABLE` 只追加，不删不改语义 | GUI 旧绑定失效 |
 | **③ Mock 双实现** | `MockGameClient` 与 `GameClient` 同签名，GUI 可脱离服务端开发 | GUI 与无头无法并行，串行拖长工期 |
-| **④ 一致性脚本** | 14.x 的契约脚本：枚举 `GameClient` 的公开契约，断言 `MockGameClient` 全覆盖 | 静默漂移，GUI 联调时才炸 |
+| **④ 一致性脚本** | `tests/check_s10_ch13.py` 的契约脚本（由第 14 章回归清单统一执行）：枚举 `GameClient` 的公开契约，断言 `MockGameClient` 全覆盖 | 静默漂移，GUI 联调时才炸 |
 
 **"同步更新"的实际工作流**（以新增【铁索连环】为例）：
 
@@ -4404,13 +4415,13 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 
 | 编号 | 演练 | 操作 | 通过判据 |
 |---|---|---|---|
-| EXP-01 | 加玩法模式 | Mock 注入 `mode_id="sanguosha_duel"`、`min_seats=2/max_seats=2` | 大厅自动出现入口；人数下拉只有 2；`SeatRing` 2 人布局正确；**UI 代码零改动** |
+| EXP-01 | 加玩法模式 | Mock 注入 `mode_id="sanguosha_duel"`、`min_seats=2/max_seats=2`，并在 `mode_ui.json` 增一行场次配置（数据） | 大厅自动出现「单挑场」页签；人数下拉只有 2；`SeatRing` 2 人布局正确；**QML/C++ 零改动**（只加一行数据配置） |
 | EXP-02 | 加武将包 | 数据目录加 `heroes_feng.json`，选将候选中出现新武将 | 选将面板显示新武将（无图则占位：中文名+势力）；对局中武将框与技能区正确 |
 | EXP-03 | 加卡牌包 | 数据目录加新卡（新 `code`、新 `CardType` 组合） | 手牌区显示新卡（无图占位）；判定/装备区正确；tooltip 有描述或降级只显牌名；**无崩溃** |
-| EXP-04 | 界限突破 | Mock 注入 `hero_id="guanyu@jxts"` 且 `images/heroes/jxts/` 无图 | 占位显示"关羽"；**不得**错显 `guanyu@standard` 的图 |
+| EXP-04 | 界限突破 | Mock 注入 `hero_id="guanyu@jxts"` 且 `images/heroes/jxts/` 无图 | 占位显示新版本中文名（如「关羽·界限突破」）；**不得**错显 `guanyu@standard` 的图 |
 | EXP-05 | 新增 Ask 类型 | Mock 推 `ask_type=0x40`（`MOUYI`）且带 `options` | `GenericAskPanel` 渲染并可正确提交；服务端（若已支持）不回 `10021` |
 | EXP-06 | 新增事件码 | Mock 推 `evt=99` | 界面忽略、不报错、对局继续 |
-| EXP-07 | 观战开关 | `roomInfo.allow_spectate=false`（本期基线） | UI **不显示**观战入口；置 true（Mock）时入口出现 |
+| EXP-07 | 观战开关 | `roomInfo.allow_spectate=false`（本期基线） | 大厅房间行的**「旁观」入口**（`ModeLobbyPage` 操作列第二个按钮）**不显示**；置 true（Mock）时入口出现。入口定义只到"可见性"：观战席位真链路属 S-11，入口显示时仍为禁用态并给出中文说明 |
 | **EXP-08** | **UI 零内容分支（★新增，守 13.1 红线）** | 静态检查全部 QML：检索对具体 `hero_id` / 卡牌 `code` / `mode_id` / `skill_id` 的字面量分支 | **命中 0**（允许出现在 `theme` 的展示映射表与 `i18n.js`，但禁止出现在布局/分支逻辑里） |
 | **EXP-09** | **Mock 契约同步（★新增）** | 跑契约一致性脚本 | `GameClient` 的每个 `Q_PROPERTY` / `Q_INVOKABLE` / signal，`MockGameClient` 均有同签名实现；新增能力未同步即 FAIL |
 | **EXP-10** | **无头端能力同步（★新增）** | 新增一个能力后，检查 `apps/sgs_headless` 的 CLI 与 `tests/` 脚本 | 能力在无头端有 CLI 开关，且至少一条自动化脚本覆盖；GUI 侧可见（或明确登记"GUI 不绑"） |
@@ -4419,11 +4430,17 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 
 | 编号 | 验收项 | 方法 | 通过判据 | 自动/人工 |
 |---|---|---|---|---|
-| V13-1 | 扩展演练全集 | 逐项跑 13.4 的 EXP-01…EXP-10 | 10 项全绿；新增模式 / 武将 / 卡牌 / 界限突破 / Ask 类型 / 事件码 / 观战开关均按判据呈现，**UI 代码零改动**（数据驱动） | 自动+人工 |
+| V13-1 | 扩展演练全集 | 逐项跑 13.4 的 EXP-01…EXP-10 | 10 项全绿；新增模式 / 武将 / 卡牌 / 界限突破 / Ask 类型 / 事件码 / 观战开关均按判据呈现，**UI 代码零改动**（数据驱动）。★EXP-09 的判据是 **`GameClient ⊆ MockGameClient`**：第 12 章回放 API 在 Mock 中为同签名「不可用」镜像（`replayErrorCode=1`），Mock 多出的诊断方法不判失败 | 自动+人工 |
 | V13-2 | UI 零内容分支（EXP-08） | 静态检查全部 QML，检索 `hero_id` / 卡牌 `code` / `mode_id` / `skill_id` 字面量分支 | 布局 / 分支逻辑命中 0；仅允许出现在主题展示映射表与 `i18n.js` | 自动 |
 | V13-3 | Mock 契约同步（EXP-09） | 契约一致性脚本 | 新增能力的 `Q_PROPERTY` / `Q_INVOKABLE` / signal 在 `MockGameClient` 均有同签名实现；未同步即 FAIL | 自动 |
 | V13-4 | 无头端能力同步（EXP-10） | 检查 `apps/sgs_headless` CLI 与 `tests/` | 新能力有无头端 CLI 开关 + ≥1 条自动化脚本；GUI 侧可见或明确登记「GUI 不绑」 | 自动+人工 |
 | V13-5 | 两文档同步（13.0 / 13.3） | 比对总体方案书「UI 影响」列与本文 13.1 | 总体方案书一律为指向本文 13.1 的指针，无第二份重复定义；同 PR 修改 | 自动+审查 |
+
+**本章自动化落点（与代码同批维护）**：
+
+- L1 静态：`examples/sanguosha_client/tests/check_s10_ch13.py`（13.1 符号可追溯、EXP-08 零内容分支、EXP-09 头文件契约差集、EXP-10 CLI 覆盖、本章文档关键字）。
+- L2 运行期：`examples/sanguosha_client/tests/check_s10_ch13_runtime.py`（只跑安装产物；EXP-01…EXP-07 / EXP-09 的 `--dump-*` 与 `--ask-auto-submit` 硬断言；证据落 `examples/build-release/sanguosha_client/ch13_verify/`）。
+- 人工项与过关标准见 `examples/sanguosha_client/docs/S10_ch13_测试与验收.md`；**未执行 = 未通过**，BLOCKED 必须写明依赖章节。
 
 ---
 
@@ -4443,14 +4460,14 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 ### 14.2 GUI 冒烟（CI 轨②）
 
 - 环境：`QT_QPA_PLATFORM=minimal`（或 `offscreen`）启动 `sgs_qt`（12.8 阶段 C 已定）。★**Windows 脱离 MSYS2 的前提**：`windeployqt-qt5 --release --no-angle` 默认只落 `platforms/qwindows.dll`，必须再把 `D:\360Downloads\msys2\ucrt64\share\qt5\plugins\platforms\qminimal.dll` 与 `qoffscreen.dll` 复制进客户端安装根 `bin/platforms/`，否则报 `Could not find the Qt platform plugin "minimal"`；只验「能启动不崩溃」时也可不设 `QT_QPA_PLATFORM`，直接用原生 `windows` 插件。
-- 最小对局：用 Qt Test 的 QML 模拟点击完成"登录 → 建房/人机 → 开局 → 应答若干 Ask → 结算"。
+- 最小对局：用安装产物等价诊断链（`--page` / `--mock-pve` / `--ask-auto-submit` / `--dump-text` / `--dump-shot`）完成"登录 → 建房/人机 → 开局 → 应答若干 Ask → 结算"，不新增 Qt Test 目标（与 14.1 禁止新增白盒测试同口径）。
 - ★**无头轨优先**：无头模式（`sgs_headless`）承担全部逻辑回归；GUI 轨只做"启动 + 最小点击链路"，不重复逻辑回归。
 
 ### 14.3 CI 分层（沿用 12.6 B19 并扩展 UI 项）
 
 | 档 | 内容 | 耗时 |
 |---|---|---|
-| 每提交 | 无头最小冒烟 + 普通场 1 局 + PVE 1 局 + 录像回放对拍 + 三版本校验 + Ask 一致性断言 + **第 2 章 L1 静态验收（`check_s10_ch2.py`，31 项）全绿** + **UI 静态检查脚本全绿** + **GUI 启动冒烟（minimal）** | ≤ 2 分钟 |
+| 每提交 | 无头最小冒烟 + 普通场 1 局 + PVE 1 局 + 录像回放对拍 + 三版本校验 + Ask 一致性断言 + **第 2 章 L1 静态验收（`check_s10_ch2.py`，35 项）全绿** + **UI 静态检查脚本全绿** + **GUI 启动冒烟（minimal）** | ≤ 2 分钟 |
 | 夜间 | 无头 50 局（普通场 8 人 / PVE 5 人 / 边界 3·8 人）+ 压测 + **GUI 脚本化最小对局** | ≤ 30 分钟 |
 | 发布前 | 无头 500 局 + 全武将遍历 + **全 AskType 面板人工核对登记** + **多分辨率人工核对** + 长稳 24h | — |
 
@@ -4521,7 +4538,7 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 | 维度 | 服务端 / 无头端实际能力 | UI 落位 | 覆盖 | 备注 / 前置 |
 |---|---|---|---|---|
 | 连接 / 账号 / 版本 | `connectToServer` / `login` / `loginOrRegister` / `registerAccount` / `logout` / SDK `VersionCheck` / `GameVersionBindPush` | `ServerSelectPage`(4.5.1) / `LoginPage` / `RegisterPage` / 5.1–5.2 两层版本门禁 / 首页个人中心（改昵称）+ 设置页「账号安全」tab（改密） | ✅ | `servers.json`（5.1）；账号按服务器隔离 |
-| 模式 / 房间 / 建房 | `0x1040/1042/1046/104E/1044` + `0x1048` 10 类事件 + `RoomTimerPush`(S-14) + 框架 `createRoom(encrypted/password)/joinRoom(pwd)/quickJoin(category)/leaveRoom/setReady` + `broadcastRoom`/`startTimer`（主框架） ；`quick_join` 无匹配返回 `RoomNotFound(2001)` | `ModeSelectPage` 大类大按钮(6.1.1) / `ModeLobbyPage` 大厅三页签 + 房间浮层（加密·锁定·状态徽 / 密码弹窗 / 将池 / 无房引导建房） / 建房对话框含出牌时长·允许聊天·允许旁观·加密开关(6.2) / `RoomPage` 4.5.4 比例几何 + 座位卡 + `PlayerInfoCard` + `PrepareDeadlineBar` + `RoomInfoBar`（11 键 + 用将用牌徽标 + 同 IP 降级）+ 房间聊天 / 防占座三段式（主动解散分支已删除）与倒计时广播达标态 + **归零请离单人（含房主自动转移）、房间继续等待（S-19 / C-14 / D-03）** + 空房 / PREPARING 超时由框架自然解散(6.3 / 6.3.2) + 座位卡锚定与样式矩阵(4.5.4) | ✅ | 19 项逐项核对见 6.1.2；`roomInfo` 键已按源码修正；C-07…C-14 随第 6/7 章落地；S-11…S-18 为插件待补，均以主框架能力为准 |
+| 模式 / 房间 / 建房 | `0x1040/1042/1046/104E/1044` + `0x1048` 11 类事件 + `RoomTimerPush`(S-14) + 框架 `createRoom(encrypted/password)/joinRoom(pwd)/quickJoin(category)/leaveRoom/setReady` + `broadcastRoom`/`startTimer`（主框架） ；`quick_join` 无匹配返回 `RoomNotFound(2001)` | `ModeSelectPage` 大类大按钮(6.1.1) / `ModeLobbyPage` 大厅三页签 + 房间浮层（加密·锁定·状态徽 / 密码弹窗 / 将池 / 无房引导建房） / 建房对话框含出牌时长·允许聊天·允许旁观·加密开关(6.2) / `RoomPage` 4.5.4 比例几何 + 座位卡 + `PlayerInfoCard` + `PrepareDeadlineBar` + `RoomInfoBar`（11 键 + 用将用牌徽标 + 同 IP 降级）+ 房间聊天 / 防占座单步直出（主动解散分支已删除）与倒计时广播达标态 + **归零请离单人（含房主自动转移）、房间继续等待（S-19 / C-14 / D-03）** + 空房 / PREPARING 超时由框架自然解散(6.3 / 6.3.2) + 座位卡锚定与样式矩阵(4.5.4) | ✅ | 19 项逐项核对见 6.1.2；`roomInfo` 键已按源码修正；C-07…C-14 随第 6/7 章落地；S-11…S-18 为插件待补，均以主框架能力为准 |
 | PVE 人机 | `0x1050/1052/104C` + `createPveSessionWithConfig/leavePveSession`；**S-16 / C-13** 扩 `PveCreateReq` 包类 / 禁将 / 点将字段 | 大厅「人机对战」页签「开始对战」(7.1.1) → **`MatchPage` 的 `pve` 匹配画面**(7.1.3) → `HeroPickPage` → `GamePage` → 结算再来一局；「对战设置」→ **`PveSetupDialog`**(7.1.2) | ✅ | **无等待页 / 无房间概念 / AI 自动入局**；积分任何场次不暴露 |
 | 选将 / 开局 | `ASK_HERO_PICK`(17) → `GameStartPush` → `EVT_GAME_START`(21) | `HeroPickPage`(4.5.8) → `GamePage` 开局揭晓动画(10.3.1) | ✅ | 身份揭晓在 `GameStartPush` 之后；零新增契约 |
 | **询问面板（19 个 AskType）** | `YES_NO`(0) … `TRUSTEE_CONFIRM`(18)，含预留 7/12/14/15/16/18 | **面板工厂**：`qml/ask/ask_answer.js`（唯一映射表 + 唯一 payload 构造）+ 13 个面板 QML + `AskPanelFactory.qml`（`Loader` 分派，QML 内零 type 数值分支）+ `AskOverlay.qml`（只做宿主）+ `GenericAskPanel` 兜底 | ✅ | `RESPOND_SHAN_DUAL`(7) / `RESPOND_GIVE`(12) / `USE_SKILL`(14) / 拼点(15) / `JUDGE_REPLACE`(16) / `TRUSTEE_CONFIRM`(18) 六型服务端零产生点（见 9.2 表实测列），面板已预留；判据 L1 47 / L2 26 见 `S10_ch9_测试与验收.md` |
@@ -4536,7 +4553,7 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 | 桌面 / 移动自适应 | Qt 5.15.2 + QML + 纯 C++ 业务层 | 4.5.5 四区比例 + 11.4 断点 / 11.4.2 移动端 7 项障碍 | ✅（桌面）/ ⚠️（移动工程未就绪） | 本期先桌面验证；`main.cpp` 高 DPI 属性已落地并通过 V3-22 四档实测 |
 | 竞场 / 观星专用面板 / 旁观 / 普通场高级参数 | 服务端延后或**插件尚待补齐、主框架管道具备**（旁观 **S-11**、`0x1040` 包清单 **S-12**、普通场配置执行 **S-15**、白名单下发 **S-17**、换座 **S-18**；**S-13 / S-16 已分别在第 6/7 章落地**） | 首页竞技场卡 → **`MatchPage` 的 `comingSoon` 漂亮占位**（7.2）/ `GenericAskPanel` / 旁观禁用态 + 配置面板按真实能力可改 `allow_spectate` / 用将用牌徽标只读且标「由服务器统一设置」/ 建房参数经 C-11 落地 / 倒计时由 `RoomTimerEvt` 驱动（第 6 章已达标）/ **普通场与积分零用户入口** | ✅ | 明确登记为「不做假入口」（6.1.2 #15/#16/#18、6.1.0、6.2、7.2、14.7）；补齐后只换绑定、启用按钮或停用补发，页面零改动，**服务端主框架零修改** |
 
-**覆盖结论**：页面链、普通场大厅六类入口（房间列表 / 旁观 / 快速加入 / 建房 / 指定房间加入 / 加密房）、建房参数（房间名 / 人数 / 出牌时长 / 允许聊天 / 允许旁观 / 密码）、等待页（房间信息 / 用将用牌 / 准备态 / 同 IP / 聊天 / 座位卡 / 玩家资料 / 未准备倒计时 / 踢人 / 防占座三段式）、对局页他人武将 hover 详情（8.2.5）、**`MatchPage` 匹配 AI 与竞技场占位画面（7.1.3 / 7.2）**、**PVE 用户设置入口（7.1.2）**、19 个 Ask 面板、20 条 handler、21 个事件码、10 类 `0x1048` 房间事件、5 条 `debug_tools` 消息、3 类 `0x104C` PVE 事件、PVE/普通场/选将/结算/回放流程均有对应 UI 落位，无整段流程缺页面；C-07…C-14 为纯客户端契约补齐；**S-13 / S-16 已分别在第 6/7 章落地，S-12 的 `0x1042` 包清单已落地**（`0x1040` 的 `modeInfo` 仍待补，首页「将池」已标注走本地规则基线）；剩余 S-11 / S-15 / S-17 / S-18 为插件待补（全部落在主框架既有能力内，框架零修改），补齐前均有明确临时降级或不做假入口。**D-01（他人出牌倒计时广播，14.7 S-9）已于第 2 章关闭**（`AskStatePush` / 协议 `1.2` / 双端 `askState` 契约），V14-5 改为收口复核；**D-02 / D-03（等待房倒计时广播与归零请离，14.7 S-14 / S-19）已于第 6 章合流并切达标态**（V6-24 / V6-28 全绿，6.3.2 临时降级已取消），V14-7 / V14-8 改判第 14 章收口复核，不允许以降级态交付。基线 `decode_event` 仅解码 15 个事件码（C-01/C-02）的问题已在第 2 章补齐到 21 码，`MockGameClient` 同步等价假事件，第 4 章 Mock 联调不再有事件源缺口。
+**覆盖结论**：页面链、普通场大厅六类入口（房间列表 / 旁观 / 快速加入 / 建房 / 指定房间加入 / 加密房）、建房参数（房间名 / 人数 / 出牌时长 / 允许聊天 / 允许旁观 / 密码）、等待页（房间信息 / 用将用牌 / 准备态 / 同 IP / 聊天 / 座位卡 / 玩家资料 / 未准备倒计时 / 踢人 / 防占座单步直出）、对局页他人武将 hover 详情（8.2.5）、**`MatchPage` 匹配 AI 与竞技场占位画面（7.1.3 / 7.2）**、**PVE 用户设置入口（7.1.2）**、19 个 Ask 面板、20 条 handler、21 个事件码、11 类 `0x1048` 房间事件、5 条 `debug_tools` 消息、3 类 `0x104C` PVE 事件、PVE/普通场/选将/结算/回放流程均有对应 UI 落位，无整段流程缺页面；C-07…C-14 为纯客户端契约补齐；**S-13 / S-16 已分别在第 6/7 章落地，S-12 的 `0x1042` 包清单已落地**（`0x1040` 的 `modeInfo` 仍待补，首页「将池」已标注走本地规则基线）；剩余 S-11 / S-15 / S-17 / S-18 为插件待补（全部落在主框架既有能力内，框架零修改），补齐前均有明确临时降级或不做假入口。**D-01（他人出牌倒计时广播，14.7 S-9）已于第 2 章关闭**（`AskStatePush` / 协议 `1.2` / 双端 `askState` 契约），V14-5 改为收口复核；**D-02 / D-03（等待房倒计时广播与归零请离，14.7 S-14 / S-19）已于第 6 章合流并切达标态**（V6-24 / V6-28 全绿，6.3.2 临时降级已取消），V14-7 / V14-8 改判第 14 章收口复核，不允许以降级态交付。基线 `decode_event` 仅解码 15 个事件码（C-01/C-02）的问题已在第 2 章补齐到 21 码，`MockGameClient` 同步等价假事件，第 4 章 Mock 联调不再有事件源缺口。
 
 ★**契约信号落位**：`skillTriggered(skillId)` → 8.10 技能展示区高亮与 10.3.4 技能动画辅助；`gameDataReadyChanged` → 3.5 数据加载状态与 V2-7；`roomListReceived` → 6.1 房间浮层全量列表。三者均为基线已落地信号，QML 直接绑定，无新增契约。
 
@@ -4564,7 +4581,7 @@ UI 侧扩展写在本章，总体方案书写总纲，两处以指针互相引�
 
 | 编号 | 验收项 | 通过判据 | 自动/人工 |
 |---|---|---|---|
-| V14-1 | 覆盖对拍 | 14.8 落位表 **15 行**逐项核对，并以插件 `kHandlerTable` / `RoomEventCode` / `PveEventCode` 反查；`0x1048` 10 类事件（含 8/9 防占座）、5 条 `debug_tools` 消息、20 条 handler、3 类 PVE 事件全部落位；无「服务端有能力但 UI 无入口」、无「UI 有入口但主框架 / 插件均未实现」的假按钮 | 自动+人工 |
+| V14-1 | 覆盖对拍 | 14.8 落位表 **15 行**逐项核对，并以插件 `kHandlerTable` / `RoomEventCode` / `PveEventCode` 反查；`0x1048` 11 类事件（含 8/9 防占座、11 房间倒计时）、5 条 `debug_tools` 消息、20 条 handler、3 类 PVE 事件全部落位；无「服务端有能力但 UI 无入口」、无「UI 有入口但主框架 / 插件均未实现」的假按钮 | 自动+人工 |
 | V14-2 | 事件源 | ✅ **V2-1…V2-25 契约侧/自动项已在第 2 章全绿**（界面实调按 S10_ch2 文档 3.2 顺延，不冒充已验）：21 码全放行、18 个 `msg_id` 全登记、脱敏白名单、双端契约零差异、协议 `1.2` 与旧录像回放 `state_fp` 零漂移；`MockGameClient` 等价假事件贯穿 Mock 验证（含濒死/判定/五谷/AOE/技能/他人 Ask 广播）；真机实调留 V8-45 | 自动 |
 | V14-3 | 章节一致性 | 全篇表格零错列、无悬空引用、无「原方案/现改为」对照痕迹、无相互矛盾的口径，且**不设置矛盾 / 决策 / 审查汇总表**（矛盾一律在对应章节就地修正）；全篇无评审、修订、答疑类过程叙述；两份方案书的目录 / 编译 / 安装 / 视觉约束无重复定义、无冲突；全篇无待确认项、无修订过程痕迹 | 自动+审查 |
 | V14-4 | 桌面可跑 | `QT_QPA_PLATFORM=minimal` 启动 → 15 页可路由 → Mock 走完「选服→登录→首页→身份局→建房→准备→开局→选将→对局→结算→回放」与「首页→人机对战→匹配 AI→选将→对局→结算」两条全链路，无白屏、无崩溃 | 自动+人工 |
@@ -4620,7 +4637,7 @@ C-06 / D-01 与 S-14 / D-02 两条服务端补丁均不占客户端章序，且*
 
 **5. 循序渐进总检表（交付前逐章打勾）**
 
-`⬜ 第2章` → `⬜ 第3章` → `⬜ 第4章（阶段A收口）` → `⬜ 第5章` → `⬜ 第6章` → `⬜ 第7章（PVE 设置 / 匹配画面 / 竞技场占位）` → `⬜ 第8章（askState 达标态 / V8-45·46）` → `⬜ 第9章` → `⬜ 第10章` → `⬜ 第11章` → `⬜ 第12章` → `⬜ 第13章` → `⬜ 第14章（V14-1…8）` → `⬜ 交付`
+`✅ 第2章` → `✅ 第3章` → `✅ 第4章（阶段A收口）` → `✅ 第5章` → `✅ 第6章` → `✅ 第7章（PVE 设置 / 匹配画面 / 竞技场占位）` → `✅ 第8章（askState 达标态 / V8-45·46）` → `✅ 第9章` → `✅ 第10章` → `✅ 第11章` → `✅ 第12章` → `✅ 第13章` → `⬜ 第14章（技术侧收口：L1 78/0、L2 19/0、真机 14/0；M14-9…11 双桌面 GUI 项 BLOCKED，待补跑 + 用户签字）` → `⬜ 交付`
 
 ---
 

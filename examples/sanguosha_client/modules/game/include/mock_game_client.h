@@ -72,6 +72,21 @@ class MockGameClient : public QObject {
     Q_PROPERTY(quint32 askTimeMsDefault READ askTimeMsDefault NOTIFY gameStateChanged)
     Q_PROPERTY(QVariantMap askState READ askState NOTIFY askStateChanged)
     Q_PROPERTY(int pveResult READ pveResult NOTIFY pveSessionEnded)
+    // ★第 13 章 EXP-09 / 13.3「契约只增不改」：第 12 章给 GameClient 增加了回放 API，
+    //   Mock 必须同签名镜像，否则「用 Mock 开发的 UI 换真客户端就崩」。
+    //   Mock 不实现回放 → 恒返回「不可用」（errorCode=1），QML 侧只做降级显示。
+    Q_PROPERTY(bool replayActive READ replayActive NOTIFY replayStateChanged)
+    Q_PROPERTY(QString replayFile READ replayFile NOTIFY replayStateChanged)
+    Q_PROPERTY(int replayFrameCount READ replayFrameCount NOTIFY replayStateChanged)
+    Q_PROPERTY(int replayFrameIndex READ replayFrameIndex NOTIFY replayFrameChanged)
+    Q_PROPERTY(bool replayPlaying READ replayPlaying NOTIFY replayPlaybackChanged)
+    Q_PROPERTY(double replaySpeed READ replaySpeed NOTIFY replayPlaybackChanged)
+    Q_PROPERTY(bool replayFinished READ replayFinished NOTIFY replayPlaybackChanged)
+    Q_PROPERTY(QString replayError READ replayError NOTIFY replayErrorChanged)
+    Q_PROPERTY(int replayErrorCode READ replayErrorCode NOTIFY replayErrorChanged)
+    Q_PROPERTY(QVariantList replayTurns READ replayTurns NOTIFY replayStateChanged)
+    Q_PROPERTY(int replayMismatchCount READ replayMismatchCount NOTIFY replayFrameChanged)
+    Q_PROPERTY(int replayFirstBadFrame READ replayFirstBadFrame NOTIFY replayFrameChanged)
     // ★S-16 / C-13：与 GameClient 同名同义（mock 直接回显请求值，供 UI 自检）
     Q_PROPERTY(QVariantMap pveEcho READ pveEcho NOTIFY pveConfigEchoed)
     // —— 排行榜/公告/聊天 ——
@@ -124,6 +139,30 @@ public:
     int  playerCount() const { return playerCount_; }
     int  playerId() const { return 1001; }
     QString lastAnswerCode() const { return lastAnswerCode_; }
+
+    // ★EXP-09：与 GameClient 同名的回放只读契约（Mock 恒「不可用」，见属性段注释）
+    bool replayActive() const { return false; }
+    QString replayFile() const { return QString(); }
+    int replayFrameCount() const { return 0; }
+    int replayFrameIndex() const { return -1; }
+    bool replayPlaying() const { return false; }
+    double replaySpeed() const { return 1.0; }
+    bool replayFinished() const { return false; }
+    QString replayError() const { return QStringLiteral("Mock 构建不支持录像回放"); }
+    int replayErrorCode() const { return 1; }
+    QVariantList replayTurns() const { return QVariantList(); }
+    int replayMismatchCount() const { return 0; }
+    int replayFirstBadFrame() const { return -1; }
+    Q_INVOKABLE bool openReplay(const QString& file);
+    Q_INVOKABLE void closeReplay();
+    Q_INVOKABLE void replayStep(int n = 1);
+    Q_INVOKABLE void replaySeekFrame(int index);
+    Q_INVOKABLE void replaySeekTurn(int turnIndex);
+    Q_INVOKABLE void replayPlay();
+    Q_INVOKABLE void replayPause();
+    Q_INVOKABLE void replaySetSpeed(double speed);
+    Q_INVOKABLE QString exportReplayJson(const QString& path) const;
+    Q_INVOKABLE QString exportReplayJson() const;
 
     // —— 与 GameClient 同签名（全部本地假动作，不发网络包）——
     Q_INVOKABLE void connectToServer(const QString& host, quint16 port,
@@ -281,6 +320,11 @@ signals:
     void roomListReceived(QVariantList rooms);
     void skillTriggered(QString skillId);
     void arenaNotify(int code, QString message);
+    // ★EXP-09：第 12 章回放信号同签名镜像（Mock 不会触发，但 QML 可安全连接）
+    void replayStateChanged();
+    void replayFrameChanged();
+    void replayPlaybackChanged();
+    void replayErrorChanged();
 
     // P-9 统一完成信号
     void nicknameCreated(bool ok, int code, QString nickname);

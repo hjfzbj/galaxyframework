@@ -47,6 +47,9 @@ QVariantMap SgsModeUiPolicy::builtinPolicy() const {
     normal[QStringLiteral("category")] = QStringLiteral("身份局");
     normal[QStringLiteral("shortName")] = QStringLiteral("普通场");
     normal[QStringLiteral("placeholder")] = false;
+    // 第 13 章 EXP-08：服务端 category（C-08 建房/快速加入参数）由配置声明，
+    //   pve/arena/default 继承此值；QML 不再出现 "sanguosha_identity" 字面量。
+    normal[QStringLiteral("roomCategory")] = QStringLiteral("sanguosha_identity");
     normal[QStringLiteral("exposed")] = QVariantList{
         QStringLiteral("roomName"), QStringLiteral("maxPlayers"),
         QStringLiteral("playTimeSec"), QStringLiteral("allowChat"),
@@ -293,4 +296,41 @@ QVariantList SgsModeUiPolicy::modesOfCategory(const QString& category) const {
               });
     for (const auto& p : ordered) out.push_back(p.second);
     return out;
+}
+
+// ★第 13 章 EXP-08：C-08 建房/快速加入的 category 唯一来源 = mode_ui.json。
+//   未配置返回空（QML 据此禁用入口并提示），不编造默认值。
+QString SgsModeUiPolicy::roomCategoryOf(const QString& modeId) const {
+    return root_.value(QStringLiteral("modes")).toMap()
+        .value(modeId).toMap().value(QStringLiteral("roomCategory")).toString();
+}
+
+QString SgsModeUiPolicy::defaultPveModeId() const {
+    // 结构判据：非 placeholder 且白名单未暴露 roomName（房间名属多人房间场，
+    //   单机 PVE 不需要）→ 即 PVE 场。QML 因此不必出现 "identity_pve" 字面量。
+    auto isPve = [this](const QString& mid) {
+        const QVariantMap p = root_.value(QStringLiteral("modes")).toMap()
+                                  .value(mid).toMap();
+        if (p.isEmpty() || p.value(QStringLiteral("placeholder")).toBool()) return false;
+        if (!p.contains(QStringLiteral("exposed"))) return false;
+        return !exposes(mid, QStringLiteral("roomName"));
+    };
+    // ① 线上：按 0x1040 首见序
+    for (const QVariant& v : modeInfo_) {
+        const QString mid = v.toMap().value(QStringLiteral("mode_id")).toString();
+        if (!mid.isEmpty() && isPve(mid)) return mid;
+    }
+    // ② 诊断回落：modeInfo_ 为空时按配置 order 取第一个
+    const QVariantMap modes = root_.value(QStringLiteral("modes")).toMap();
+    QVector<QPair<int, QString>> ordered;
+    for (auto it = modes.begin(); it != modes.end(); ++it) {
+        if (!isPve(it.key())) continue;
+        const QVariant ov = it.value().toMap().value(QStringLiteral("order"));
+        ordered.push_back(qMakePair(ov.isValid() ? ov.toInt() : 99, it.key()));
+    }
+    std::sort(ordered.begin(), ordered.end(),
+              [](const QPair<int, QString>& a, const QPair<int, QString>& b) {
+                  return a.first != b.first ? a.first < b.first : a.second < b.second;
+              });
+    return ordered.isEmpty() ? QString() : ordered.first().second;
 }

@@ -41,6 +41,13 @@ public:
     Q_INVOKABLE QVariantList categories() const;
     Q_INVOKABLE QVariantList modesOfCategory(const QString& category) const;
 
+    // ★第 13 章 EXP-08：建房/快速加入用的服务端 category（C-08 协议参数）改为配置驱动，
+    //   QML 不再写死 "sanguosha_identity" 字面量。未配置返回空 → QML 禁用入口并提示。
+    Q_INVOKABLE QString roomCategoryOf(const QString& modeId) const;
+    // ★第 13 章 EXP-08：PVE 模式 id 由白名单推导（exposed 含 roomName 的是房间场，
+    //   排除 placeholder），QML 不再写死 "identity_pve"。
+    Q_INVOKABLE QString defaultPveModeId() const;
+
     // 0x1040 ModeInfo 注入（main.cpp 连接 GameClient::modeInfoReceived）
     Q_INVOKABLE void setModeInfo(const QVariantList& modes);
 

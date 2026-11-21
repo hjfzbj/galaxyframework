@@ -21,6 +21,14 @@ Item {
     id: root
 
     readonly property var themes: SgsTheme.availableThemes
+    // ★11.3「连接默认值」：当前选中的服务器条目（host / port / transport）。
+    //   读 version 建立 NOTIFY 依赖——reload() 后条目变化时文案跟着刷新。
+    readonly property var connEntry: {
+        var rev = SgsServerConfig.version;
+        var id = String(SgsServerConfig.currentId);
+        if (rev < 0 || id.length === 0) return ({});
+        return SgsServerConfig.entry(id);
+    }
 
     // 左侧分栏 tab：纯数据模型（禁止放函数成员，见 TopBar runAction 注释）
     readonly property var tabs: [
@@ -281,6 +289,35 @@ Item {
                                 }
                             }
                         }
+
+                        // ★11.3 语音字幕开关（控制 subtitles.json 是否显示）
+                        Row {
+                            spacing: SgsTheme.size("gapMd")
+                            SgsSwitch {
+                                checked: SgsAudio.subtitlesEnabled
+                                onToggled: SgsAudio.subtitlesEnabled = checked
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: SgsAudio.subtitlesEnabled
+                                      ? "语音字幕：开（显示 subtitles.json 台词）"
+                                      : "语音字幕：关（只播语音、不显示台词）"
+                                color: SgsTheme.color.textMain
+                                font.pixelSize: SgsTheme.font.body
+                            }
+                        }
+
+                        // ★11.3：没有任何 BGM 文件时必须显式提示「未提供背景音乐」，
+                        //   而不是让用户以为音量条坏了。缺失时 BGM 静默（3.9.4）。
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            visible: !SgsAudio.bgmProvided
+                            text: "未提供背景音乐：audio/bgm 下未找到任何 BGM 文件，"
+                                  + "BGM 保持静默（音效 / 语音不受影响，放入 *.ogg 后重启生效）"
+                            color: SgsTheme.color.semanticWarning
+                            font.pixelSize: SgsTheme.font.caption
+                        }
                     }
 
                     // ================= 画面 =================
@@ -305,21 +342,32 @@ Item {
                             font.pixelSize: SgsTheme.font.body
                         }
 
-                        // 主题预览卡：直接显示当前配色（不画假色板）
+                        // ★11.3 配色预览卡：取 3.8.6 的 bg.base / gold / card.paper 三色
+                        //   （不是八色大杂烩——预览卡只用于一眼确认"底色 / 主金 / 牌面"是否协调）
                         Row {
-                            spacing: SgsTheme.size("gapSm")
+                            spacing: SgsTheme.size("gapLg")
                             Repeater {
-                                model: [SgsTheme.color.bgBase, SgsTheme.color.bgPanel,
-                                        SgsTheme.color.gold, SgsTheme.color.goldBright,
-                                        SgsTheme.color.cinnabar, SgsTheme.color.bamboo,
-                                        SgsTheme.color.textMain, SgsTheme.color.semanticDanger]
-                                delegate: Rectangle {
-                                    width: SgsTheme.size("badgeSize") * 1.6
-                                    height: width
-                                    radius: SgsTheme.radius.sm
-                                    color: modelData
-                                    border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
-                                    border.color: SgsTheme.color.goldDim
+                                model: [
+                                    { swatch: SgsTheme.color.bgBase, label: "bg.base" },
+                                    { swatch: SgsTheme.color.gold, label: "gold" },
+                                    { swatch: SgsTheme.color.cardPaper, label: "card.paper" }
+                                ]
+                                delegate: Column {
+                                    spacing: SgsTheme.size("gapXs")
+                                    Rectangle {
+                                        width: SgsTheme.size("badgeSize") * 2.2
+                                        height: width
+                                        radius: SgsTheme.radius.sm
+                                        color: modelData.swatch
+                                        border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
+                                        border.color: SgsTheme.color.goldDim
+                                    }
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: modelData.label
+                                        color: SgsTheme.color.textDim
+                                        font.pixelSize: SgsTheme.font.caption
+                                    }
                                 }
                             }
                         }
@@ -447,7 +495,39 @@ Item {
                         Text {
                             width: parent.width
                             wrapMode: Text.WordWrap
+                            text: "连接默认值："
+                                  + (root.connEntry && root.connEntry.host !== undefined
+                                     ? (String(root.connEntry.host) + ":" + String(root.connEntry.port)
+                                        + (String(root.connEntry.transport) === "ws"
+                                           ? "　·　WebSocket" : "　·　TCP"))
+                                     : "—（尚未选择服务器）")
+                            color: SgsTheme.color.textMain
+                            font.pixelSize: SgsTheme.font.caption
+                        }
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
                             text: "用户态配置：" + SgsServerConfig.userPath
+                            color: SgsTheme.color.textDim
+                            font.pixelSize: SgsTheme.font.caption
+                        }
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            text: "外部资源目录（SGS_ART_DIR/theme）："
+                                  + (SgsThemeStore.externalDir.length > 0
+                                     ? SgsThemeStore.externalDir
+                                     : "未设置（回落安装目录 share/sanguosha/theme）")
+                            color: SgsTheme.color.textDim
+                            font.pixelSize: SgsTheme.font.caption
+                            elide: Text.ElideMiddle
+                        }
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            text: "窗口 / 缩放：设计基准 1280×800，最小可用 1024×640；"
+                                  + "当前 " + Math.round(root.width) + " × " + Math.round(root.height)
+                                  + "，缩放因子 s = " + SgsTheme.scaleFactor.toFixed(2)
                             color: SgsTheme.color.textDim
                             font.pixelSize: SgsTheme.font.caption
                         }
@@ -460,6 +540,18 @@ Item {
                         }
                         Row {
                             spacing: SgsTheme.size("gapSm")
+                            // ★11.3 服务器列表入口：与 4.5.1 共用同一个 servers.json，
+                            //   设置页不另存一份服务器条目（只借道 ServerSelectPage 的
+                            //   添加 / 编辑 / 删除 / 重新读取配置）。
+                            GiltButton {
+                                text: "管理服务器列表"
+                                primary: false
+                                pixelSize: SgsTheme.font.caption
+                                onClicked: {
+                                    AppUi.subPageReturn = AppUi.subPage;
+                                    AppUi.openSubPage("pages/ServerSelectPage.qml");
+                                }
+                            }
                             GiltButton {
                                 text: "重新读取配置"
                                 pixelSize: SgsTheme.font.caption

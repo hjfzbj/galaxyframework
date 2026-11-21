@@ -107,18 +107,8 @@ Item {
         return ms > 0 ? Math.ceil(ms / 1000.0) : 0;
     }
 
-    // 势力色（3.8.1；未知势力显示 ? 灰底，V8-13）
-    readonly property color kingdomColor: {
-        switch (String(root.kingdomName)) {
-        case "魏": return SgsTheme.color.kingdomWei;
-        case "蜀": return SgsTheme.color.kingdomShu;
-        case "吴": return SgsTheme.color.kingdomWu;
-        case "群": return SgsTheme.color.kingdomQun;
-        case "晋": return SgsTheme.color.kingdomJin;
-        case "神": return SgsTheme.color.kingdomShen;
-        default:   return SgsTheme.color.disabled;
-        }
-    }
+    // 势力色（3.8.1；统一走 SgsTheme.kingdomColor，未知势力灰底，V8-13）
+    readonly property color kingdomColor: SgsTheme.kingdomColor(root.kingdomName)
 
     // ======================= 卡底 / 描边 / 高亮 =======================
     Rectangle {
@@ -291,10 +281,12 @@ Item {
             width: root.width * 0.22; height: root.height * 0.45
             spacing: 0
             Repeater {
-                model: 5
+                // ★13.1：槽数与徽标都由后端 equipSlots 决定（slotLabel），不写死 5 槽
+                model: root.equipSlots ? root.equipSlots.length : 0
                 Rectangle {
                     width: root.width * 0.22
-                    height: root.height * 0.09
+                    height: root.height * 0.45
+                           / Math.max(1, root.equipSlots ? root.equipSlots.length : 0)
                     color: SgsTheme.color.bgBase2
                     opacity: 0.62
                     border.width: 1
@@ -312,7 +304,9 @@ Item {
                         //   「武青龙 范围3」，实测整行被 elide 成「武…」（连牌名都看不见）。
                         //   范围已由 8.4.1 本人装备栏（EquipSlotView 第 ④ 段）与
                         //   8.11.2 距离胶囊表达，故他人座位卡**不再重复**，只显「槽位字 + 牌名首 2 字」。
-                        text: ["武", "防", "−", "+", "宝"][index]
+                        text: (root.equipSlots.length > index && root.equipSlots[index]
+                               && root.equipSlots[index].slotLabel !== undefined
+                               ? String(root.equipSlots[index].slotLabel) : "")
                               + (root.hideOptional ? ""
                                  : (String(root.equipSlots.length > index && root.equipSlots[index]
                                            && root.equipSlots[index].nameCn

@@ -108,8 +108,9 @@ Item {
     // 包清单：服务端下发的可用包 ∩ 本地实际部署的包（7.1.2 取交集的要求）
     function buildPackOptions(modes) {
         var pve = null;
+        var pveId = root.modeIdOfPve();
         for (var i = 0; i < modes.length; ++i)
-            if (String(modes[i].mode_id) === "identity_pve") pve = modes[i];
+            if (String(modes[i].mode_id) === pveId) pve = modes[i];
         var cfg = (pve && pve.default_cfg) ? pve.default_cfg : ({});
         var srvHero = cfg.hero_packs ? cfg.hero_packs : [];
         var srvCard = cfg.card_packs ? cfg.card_packs : [];
@@ -589,9 +590,10 @@ Item {
         onCancelled: root.pickerOpen = false
     }
 
-    // 7.1.2：本对话框只服务人机对战（白名单键都取 identity_pve）
-    function modeIdOfPve() { return "identity_pve"; }
+    // 7.1.2：本对话框只服务人机对战；模式 id 由白名单推导（第 13 章 EXP-08：
+    //   结构性判据 = 非 placeholder 且未暴露 roomName），QML 不再写死 mode_id。
+    function modeIdOfPve() { return SgsModeUiPolicy.defaultPveModeId(); }
     // 6.1.0：白名单机制唯一入口（与 CreateRoomDialog 同款），禁止堆 mode_id 分支。
-    // identity_pve 六类控件逐项按 exposed 显隐——部署侧从白名单裁掉哪键，这里就少哪块。
+    // PVE 六类控件逐项按 exposed 显隐——部署侧从白名单裁掉哪键，这里就少哪块。
     function exposes(key) { return SgsModeUiPolicy.exposes(root.modeIdOfPve(), key); }
 }

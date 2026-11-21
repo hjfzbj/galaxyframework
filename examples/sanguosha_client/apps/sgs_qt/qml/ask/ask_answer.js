@@ -258,6 +258,16 @@ function canConfirm(ask, sel, handSel, handModel) {
     if (isImmediate(t)) return true;
     if (!sel) sel = emptySelection();
     var p = panelFor(t);
+    // ★第 13 章 EXP-05：下标语义类（含 0x40/0x41 与未登记类型的通用面板）此前落到
+    //   「牌数」分支 → 恒 n=0 → 确定按钮永远禁用，选项点了也提交不出去。
+    //   该维度只校验 sel.indices 数量（仍属 9.3 第 6 条的数量校验，不做规则判断）。
+    if (p.kind === "indices") {
+        var picked = (sel.indices && sel.indices.length) ? sel.indices.length : 0;
+        var need0 = minChoose(ask), max0 = maxChoose(ask);
+        if (need0 > 0 && picked < need0) return false;
+        if (max0 > 0 && picked > max0) return false;
+        return picked > 0 || need0 === 0;
+    }
     var cards = effectiveCards(ask, sel, handSel, handModel);
     var n = usedCardCount(ask, cards);
     var targets = (sel.targets && sel.targets.length) ? sel.targets.length : 0;

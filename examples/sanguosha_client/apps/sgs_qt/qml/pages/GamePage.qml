@@ -947,6 +947,8 @@ Item {
                 anchors.fill: parent
                 host: fxHost
                 reduceMotion: SgsTheme.reduceMotion
+                // ★12 章 3.8.6：回放默认静音 —— 事件音效与台词一律不播（BGM 由路由停播）
+                audioEnabled: !AppUi.replayMode
             }
 
             // 8.10.2 技能全文浮层：全页唯一一枚，挂在本层避免被 PlayStrip / 座位卡裁切。
@@ -1356,20 +1358,19 @@ Item {
 
             EquipSlotView {
                 id: equipSlots
-                // ★8.4.1：5 行占满整列（此前按横向 5 连块摆放，只剩列顶一条 + 70% 空白）
+                // ★8.4.1：行数由后端 equipSlots 数组长度决定（不写死 5），N 行占满整列
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.margins: SgsTheme.size("gapXs")
                 rowGap: SgsTheme.size("gapXs")
-                rowH: Math.max(SgsTheme.size("equipSlotH") - 2,
-                               Math.min(SgsTheme.size("equipSlotH") + SgsTheme.size("gapMd"),
-                                        (height - rowGap * 4) / 5))
-                slots: {
-                    var arr = root.self && root.self.equipSlots ? root.self.equipSlots : [];
-                    while (arr.length < 5) arr.push(null);
-                    return arr;
+                slots: root.self && root.self.equipSlots ? root.self.equipSlots : []
+                rowH: {
+                    var n = Math.max(1, slots.length);
+                    return Math.max(SgsTheme.size("equipSlotH") - 2,
+                                    Math.min(SgsTheme.size("equipSlotH") + SgsTheme.size("gapMd"),
+                                             (height - rowGap * (n - 1)) / n));
                 }
             }
         }
@@ -2190,11 +2191,11 @@ Item {
 
     // 8.11.4：弃牌态（ASK_DISCARD / 弃牌阶段）才显「手牌上限 N · 需弃 M 张」
     function discardNeed() {
-        return (root.hasAsk && root.ask.min_choose !== undefined)
+        return (root.hasAsk && root.ask && root.ask.min_choose !== undefined)
                ? Number(root.ask.min_choose) : 0;
     }
     function showDiscardStat() {
-        if (!root.hasAsk) return false;
+        if (!root.hasAsk || !root.ask) return false;
         return String(root.ask.prompt) === "discard_phase"
                || String(root.ask.prompt) === "discard"
                || Number(gameClient.phaseId) === 4;
@@ -2231,6 +2232,8 @@ Item {
 
     // ★10.5：页面侧的语义音效统一入口（id 只从 audio_map.js 出，本文件零音频 id 字面量）
     function playUiSfx(kind) {
+        // ★12 章：回放默认静音，页面语义音效（AOE/超时等）也不播
+        if (AppUi.replayMode) return;
         var a = AudioMap.uiSfx(kind);
         if (a) SgsAudio.play(a.id, a.group);
     }

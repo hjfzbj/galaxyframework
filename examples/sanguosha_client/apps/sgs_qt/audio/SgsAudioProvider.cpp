@@ -17,6 +17,8 @@
 #include <QSettings>
 #include <QUrl>
 
+#include <cmath>
+
 namespace {
 
 QString externalAudioRoot() {
@@ -174,6 +176,7 @@ void SgsAudioProvider::loadVolumes() {
     volumeVoice_ = qBound(0.0, s.value(QStringLiteral("audio/volumeVoice"), volumeVoice_).toReal(), 1.0);
     muteAll_ = s.value(QStringLiteral("audio/muteAll"), muteAll_).toBool();
     ducking_ = s.value(QStringLiteral("audio/ducking"), ducking_).toBool();
+    subtitlesEnabled_ = s.value(QStringLiteral("audio/subtitlesEnabled"), subtitlesEnabled_).toBool();
 }
 
 void SgsAudioProvider::saveVolumes() const {
@@ -183,6 +186,68 @@ void SgsAudioProvider::saveVolumes() const {
     s.setValue(QStringLiteral("audio/volumeVoice"), volumeVoice_);
     s.setValue(QStringLiteral("audio/muteAll"), muteAll_);
     s.setValue(QStringLiteral("audio/ducking"), ducking_);
+    s.setValue(QStringLiteral("audio/subtitlesEnabled"), subtitlesEnabled_);
+}
+
+bool SgsAudioProvider::roundtripSelfTest() {
+    // ★11.5 V11-9：把设置写出去，再用一个全新的 QSettings 读回来，最后恢复原值。
+    //   只比对"持久化层往返"，不涉及任何音频设备（无音频素材的机器同样可测）。
+    const qreal oldBgm = volumeBgm_;
+    const qreal oldSfx = volumeSfx_;
+    const qreal oldVoice = volumeVoice_;
+    const bool oldMute = muteAll_;
+    const bool oldDuck = ducking_;
+    const bool oldSub = subtitlesEnabled_;
+
+    setVolumeBgm(0.37);
+    setVolumeSfx(0.58);
+    setVolumeVoice(0.79);
+    setMuteAll(true);
+    setDucking(true);
+    setSubtitlesEnabled(false);
+
+    QSettings rd;
+    const auto closeTo = [](qreal a, qreal b) { return std::abs(a - b) < 0.0001; };
+    const bool ok =
+        closeTo(rd.value(QStringLiteral("audio/volumeBgm")).toReal(), 0.37)
+        && closeTo(rd.value(QStringLiteral("audio/volumeSfx")).toReal(), 0.58)
+        && closeTo(rd.value(QStringLiteral("audio/volumeVoice")).toReal(), 0.79)
+        && rd.value(QStringLiteral("audio/muteAll")).toBool()
+        && rd.value(QStringLiteral("audio/ducking")).toBool()
+        && !rd.value(QStringLiteral("audio/subtitlesEnabled")).toBool();
+
+    // 无论成败都恢复，避免诊断开关污染用户偏好。
+    setVolumeBgm(oldBgm);
+    setVolumeSfx(oldSfx);
+    setVolumeVoice(oldVoice);
+    setMuteAll(oldMute);
+    setDucking(oldDuck);
+    setSubtitlesEnabled(oldSub);
+    return ok;
+}
+
+bool SgsAudioProvider::bgmProvided() const {
+    // 与 main.qml 的 A1–A8 场景一一对应；只要命中任意一个文件就说明有 BGM。
+    static const char* const kIds[] = {
+        "bgm_connect", "bgm_hall", "bgm_room", "bgm_game_pve",
+        "bgm_game_identity", "bgm_victory", "bgm_defeat"
+    };
+    for (const char* id : kIds) {
+        if (!findExact(QString::fromLatin1(id)).isEmpty()) return true;
+    }
+    return false;
+}
+
+void SgsAudioProvider::setSubtitlesEnabled(bool v) {
+    if (subtitlesEnabled_ == v) return;
+    subtitlesEnabled_ = v;
+    // 关闭时立即清空当前字幕，避免「开关关了但字幕还挂在屏幕上」
+    if (!subtitlesEnabled_ && !subtitle_.isEmpty()) {
+        subtitle_.clear();
+        emit subtitleChanged();
+    }
+    saveVolumes();
+    emit subtitlesEnabledChanged();
 }
 
 bool SgsAudioProvider::hasUserAudio(const QString& id) const {
@@ -331,9 +396,11 @@ void SgsAudioProvider::play(const QString& id, const QString& group) {
 
     const QString g = normaliseGroup(group);
 
-    // 字幕与静音无关：muteAll 时仍走 id 解析与字幕（3.9.5）
+    // 字幕与静音无关：muteAll 时仍走 id 解析与字幕（3.9.5）；
+    // ★11.3「语音字幕」关闭后不输出任何字幕。
     const auto it = subtitles_.constFind(id);
-    const QString sub = (it != subtitles_.constEnd()) ? it.value() : QString();
+    const QString sub = (subtitlesEnabled_ && it != subtitles_.constEnd())
+                        ? it.value() : QString();
     if (sub != subtitle_) {
         subtitle_ = sub;
         emit subtitleChanged();

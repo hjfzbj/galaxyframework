@@ -17,6 +17,8 @@ Item {
 
     property var args: ({})
     property var rows: []
+    // ★第 12 章：允许打开录像目录之外的 *.sgsr（查看器常用异机拷贝的录像）。
+    property string openPath: ""
 
     Component.onCompleted: root.refresh()
 
@@ -27,9 +29,21 @@ Item {
     }
 
     function play(path) {
-        AppUi.selectedReplay = String(path);
+        var p = String(path);
+        if (p.length === 0) return;
+        AppUi.selectedReplay = p;
+        // ★M8-20：回放模式必须先置 true，再进 ReplayPage（否则对局页会按实况渲染
+        //   身份/Ask 等回放不该出现的内容）。数据源打开失败时由回放页错误条提示。
+        AppUi.replayMode = true;
+        gameClient.openReplay(p);
         AppUi.closeDialog();
         AppUi.openSubPage(Route.PAGES.replay);
+    }
+
+    function openTypedPath() {
+        var p = String(root.openPath).replace(/^\s+|\s+$/g, "");
+        if (p.length === 0) return;
+        root.play(p);
     }
 
     GiltFrame {
@@ -72,9 +86,38 @@ Item {
             }
         }
 
+        // ★第 12 章：目录之外的录像 → 直接输入完整路径打开
+        Row {
+            id: pathRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: toolRow.bottom
+            anchors.leftMargin: SgsTheme.size("gapLg")
+            anchors.rightMargin: SgsTheme.size("gapLg")
+            anchors.topMargin: SgsTheme.size("gapXs")
+            spacing: SgsTheme.size("gapSm")
+
+            SgsTextField {
+                id: pathField
+                width: parent.width * 0.8
+                maxLength: 512
+                placeholder: "或输入 .sgsr 完整路径"
+                text: root.openPath
+                onTextChanged: root.openPath = text
+                onAccepted: root.openTypedPath()
+            }
+            GiltButton {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "打开"
+                pixelSize: SgsTheme.font.caption
+                enabled: root.openPath.length > 0
+                onClicked: root.openTypedPath()
+            }
+        }
+
         Text {
             visible: root.rows.length === 0
-            anchors.top: toolRow.bottom
+            anchors.top: pathRow.bottom
             anchors.bottom: btnRow.top
             anchors.left: parent.left
             anchors.right: parent.right
@@ -93,7 +136,7 @@ Item {
             visible: root.rows.length > 0
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: toolRow.bottom
+            anchors.top: pathRow.bottom
             anchors.bottom: btnRow.top
             anchors.margins: SgsTheme.size("gapLg")
             clip: true
@@ -109,8 +152,12 @@ Item {
                 border.color: SgsTheme.color.goldDim
 
                 Row {
-                    anchors.fill: parent
+                    id: infoRow
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
                     anchors.leftMargin: SgsTheme.size("gapMd")
+                    anchors.right: playBtn.left
                     anchors.rightMargin: SgsTheme.size("gapMd")
                     spacing: SgsTheme.size("gapMd")
 
@@ -144,13 +191,18 @@ Item {
                         color: SgsTheme.color.textDim
                         font.pixelSize: SgsTheme.font.caption
                     }
-                    Item { width: parent.width * 0.02; height: 1 }
-                    GiltButton {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "播放"
-                        pixelSize: SgsTheme.font.caption
-                        onClicked: root.play(String(modelData.path))
-                    }
+                }
+                // ★“播放”必须**锚在行右缘**（不参与 Row 宽度累加）：Row 里 0.16+0.40+
+                //   0.24 的百分比宽度再加按钮，总宽会超出被 clip 的行，按钮只露出
+                //   一条 10px 金边、鼠标点不到（2026-11-19 第 12 章实测发现）。
+                GiltButton {
+                    id: playBtn
+                    anchors.right: parent.right
+                    anchors.rightMargin: SgsTheme.size("gapMd")
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "播放"
+                    pixelSize: SgsTheme.font.caption
+                    onClicked: root.play(String(modelData.path))
                 }
             }
         }

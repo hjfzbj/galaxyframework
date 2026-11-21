@@ -503,8 +503,13 @@ def check_create_room():
     print("\n[V6-2 建房字段契约（6.2 cfg 契约表）]")
     dlg = read(CREATE_DLG)
     body = block(dlg, r'gameClient\.createRoom\(\{')
-    r.check("V6-2a/createRoom 传 category=sanguosha_identity",
-            'category: "sanguosha_identity"' in body, "category 缺失/错值")
+    # ★第 13 章 EXP-08：C-08 的 category 值仍是 sanguosha_identity（契约不变），
+    #   但改由 mode_ui.json 的 roomCategory 声明、QML 用策略读取——不再写死字面量。
+    r.check("V6-2a/createRoom 的 category 走 mode_ui.json roomCategory（值=sanguosha_identity）",
+            'category: cat' in body
+            and 'SgsModeUiPolicy.roomCategoryOf(' in dlg
+            and '"roomCategory": "sanguosha_identity"' in read(MODE_UI_JSON),
+            "category 未走配置或值错")
     r.check("V6-2b/传 maxPlayers / mode_id / label",
             all(k in body for k in ("maxPlayers:", "mode_id:", "label:")),
             "cfg 键缺失")
@@ -610,8 +615,12 @@ def check_quick_join():
             "category" in mock and "label" not in block(mock, r'quickJoin\s*\(', 900),
             "Mock 形参未同步")
     lobby = read(MODE_LOBBY)
-    r.check("V6-18d/UI 显式传 sanguosha_identity",
-            'quickJoin("sanguosha_identity")' in lobby, "UI 未显式传 category")
+    # ★第 13 章 EXP-08：不再断言 QML 里出现字面量，改为断言「配置值 + 策略读取 + 传参」三段闭环。
+    r.check("V6-18d/快速加入 category 走 roomCategoryOf（配置值=sanguosha_identity）",
+            'SgsModeUiPolicy.roomCategoryOf(' in lobby
+            and 'gameClient.quickJoin(cat)' in lobby
+            and '"roomCategory": "sanguosha_identity"' in read(MODE_UI_JSON),
+            "UI 未走配置或未传 category")
     qj = block(lobby, r'function onErrorOccurred', 3000)
     r.check("V6-23a/2001 → 中文提示 + 「建立房间」直达按钮",
             "2001" in lobby and '"建立房间"' in lobby, "缺 2001 分支/直达按钮")
@@ -651,8 +660,13 @@ def check_room_row():
             "SgsModeUiPolicy.displayName(mid)" in lobby
             and 'return i >= 0 ? l.substring(i + 6) : "—";' not in lobby,
             "模式列仍显示原始 mode_id")
-    r.check("V6-17c/旁观恒禁用 + 说明 Toast（S-11）",
-            'text: "旁观"' in lobby and "S-11" in lobby, "旁观未做禁用态")
+    # ★判据修订（第 13 章 EXP-07）：旁观入口不再"恒显示+恒禁用"，而是由
+    #   房间行的 allow_spectate 驱动**显隐**；显示时仍为禁用态（S-11 链路未通）。
+    #   断言强度不降：同时要求「行字段绑定」+「禁用态/说明」两段都在。
+    r.check("V6-17c/旁观入口由整行 allow_spectate 驱动显隐（显示时仍禁用 + S-11 说明）",
+            'text: "旁观"' in lobby
+            and 'allow_spectate === true' in lobby
+            and "S-11" in lobby, "旁观未按行字段显隐或未做禁用态")
     r.check("V6-17d/选中行金描边", "border.color" in lobby and "gold" in lobby,
             "缺选中描边")
     r.check("V6-17e/状态字「等待中」用朱砂", "cinnabar" in lobby, "状态字未用朱砂")

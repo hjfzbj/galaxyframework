@@ -275,9 +275,13 @@ def main():
                   re.search(r"room_dump room_id=\d+ .*players=1", atxt) is not None, atxt[-1500:])
             check("M6-8-4/未出现「房间将解散」式 dismiss（房主未被请离）",
                   "room_dismissed" not in atxt, atxt[-1500:])
-            check("M6-8-5/房主侧收到 KickSuggest(evt=9)，seat=目标座位(1) 且为提示态 auto=0",
-                  re.search(r"kick_suggest seat=1 auto=0", atxt) is not None
-                  and "room_event evt=9" in atxt, atxt[-1500:])
+            # S-19 终版（2026-11-16 单步直出）：在线目标到期直接 AskLeave(auto=1)
+            # → 客户端自动离房；房主**不收**第二段 KickSuggest(evt=9)，只收到
+            # RoomTimer 清零帧 action=auto_kick（KickSuggest 仅用于掉线目标代踢）。
+            check("M6-8-5/在线目标单步直出：房主不收 KickSuggest(evt=9)，收到 action=auto_kick 清零帧",
+                  "room_event evt=9" not in atxt
+                  and re.search(r"room_timer .*action=auto_kick", atxt) is not None,
+                  atxt[-1500:])
 
     print("\n==== 结果：%d 通过 / %d 失败 ====" % (len(PASS), len(FAIL)))
     if not args.keep_logs:

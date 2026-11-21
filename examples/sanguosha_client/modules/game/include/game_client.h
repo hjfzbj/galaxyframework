@@ -22,6 +22,7 @@
 #include <QVector>
 #include <cstdint>
 #include <vector>
+#include <memory>
 
 #include "sgs/game_state.h"
 #include "player_list_model.h"
@@ -122,6 +123,19 @@ class GameClient : public QObject {
     Q_PROPERTY(QVariantList announcements READ announcements NOTIFY announcementsUpdated)
     Q_PROPERTY(ChatListModel* chatMessages READ chatMessages NOTIFY chatReceived)
     Q_PROPERTY(bool recordEnabled READ recordEnabled WRITE setRecordEnabled NOTIFY recordEnabledChanged)
+    // —— 第 12 章 F-49：录像回放（纯本地，不联网、不重新结算）——
+    Q_PROPERTY(bool replayActive READ replayActive NOTIFY replayStateChanged)
+    Q_PROPERTY(QString replayFile READ replayFile NOTIFY replayStateChanged)
+    Q_PROPERTY(int replayFrameCount READ replayFrameCount NOTIFY replayStateChanged)
+    Q_PROPERTY(int replayFrameIndex READ replayFrameIndex NOTIFY replayFrameChanged)
+    Q_PROPERTY(bool replayPlaying READ replayPlaying NOTIFY replayPlaybackChanged)
+    Q_PROPERTY(double replaySpeed READ replaySpeed NOTIFY replayPlaybackChanged)
+    Q_PROPERTY(bool replayFinished READ replayFinished NOTIFY replayPlaybackChanged)
+    Q_PROPERTY(QString replayError READ replayError NOTIFY replayErrorChanged)
+    Q_PROPERTY(int replayErrorCode READ replayErrorCode NOTIFY replayErrorChanged)
+    Q_PROPERTY(QVariantList replayTurns READ replayTurns NOTIFY replayStateChanged)
+    Q_PROPERTY(int replayMismatchCount READ replayMismatchCount NOTIFY replayFrameChanged)
+    Q_PROPERTY(int replayFirstBadFrame READ replayFirstBadFrame NOTIFY replayFrameChanged)
     // 兼容既有无头流程的属性（新增，不删）
     Q_PROPERTY(int playerCount READ playerCount NOTIFY playersUpdated)
 public:
@@ -168,6 +182,34 @@ public:
     // ★4.5.7「先选录像再进回放」：录像列表页需要知道运行时落盘目录（只读）。
     //   Mock 侧同签名，保证 QML 在两种构建下零改动。
     Q_INVOKABLE QString recordDir() const { return recordDir_; }
+
+    // —— 第 12 章 F-49：录像回放 ——
+    // ★所有入口只驱动本地 state_/模型，不调用 sendGame、不开录制。
+    //   openReplay 的判定顺序固定为：打开 → 三版本门禁 → CRC → 读帧 → 0 帧判失败。
+    //   （版本不符时负载语义已不可信，先报"请升级客户端"比报 CRC 可诊断。）
+    bool replayActive() const { return replayActive_; }
+    QString replayFile() const { return replayFile_; }
+    int replayFrameCount() const { return replayFrameCount_; }
+    int replayFrameIndex() const { return replayFrameIndex_; }
+    bool replayPlaying() const { return replayPlaying_; }
+    double replaySpeed() const { return replaySpeed_; }
+    bool replayFinished() const { return replayFinished_; }
+    QString replayError() const { return replayError_; }
+    int replayErrorCode() const { return replayErrorCode_; }
+    QVariantList replayTurns() const { return replayTurns_; }
+    int replayMismatchCount() const { return replayMismatchCount_; }
+    int replayFirstBadFrame() const { return replayFirstBadFrame_; }
+
+    Q_INVOKABLE bool openReplay(const QString& path);
+    Q_INVOKABLE void closeReplay();
+    Q_INVOKABLE void replayStep(int n = 1);
+    Q_INVOKABLE void replaySeekFrame(int index);
+    Q_INVOKABLE void replaySeekTurn(int turnIndex);
+    Q_INVOKABLE void replayPlay();
+    Q_INVOKABLE void replayPause();
+    Q_INVOKABLE void replaySetSpeed(double speed);
+    // outPath 为空 → 写到录像同目录同名 .json；返回实际路径（失败返回空串）。
+    Q_INVOKABLE QString exportReplayJson(const QString& outPath = QString());
 
     int  playerCount() const { return playerCount_; }
     int  playerId() const;                 // ★A-4：登录响应 field4
@@ -355,6 +397,11 @@ signals:
     void announcementsUpdated();
     void chatReceived(QVariant msg);
     void recordEnabledChanged();
+    // —— 第 12 章 F-49：回放态 ——
+    void replayStateChanged();       // 打开/关闭/总帧数/回合索引
+    void replayFrameChanged();       // 当前帧/对拍统计
+    void replayPlaybackChanged();    // 播放/暂停/倍速/播完
+    void replayErrorChanged();       // 错误文本与错误码
     void errorOccurred(int code, QString msg);
     void versionMismatch(QString coreVer, QString protoVer, QString clientVerMin);
     // ★B-16：AskPush.options 与本地 Query 一致性
@@ -454,6 +501,15 @@ private:
     void openRecorder();
     void closeRecorder(int winnerSide, const QList<QVariantMap>& results);
 
+    // —— 第 12 章 F-49：回放内部实现（game_client_replay.cpp）——
+    struct ReplaySession;
+    bool replayApplyFrame(int index, bool silent);
+    void replayApplyRange(int from, int to, bool silent);
+    void replayResetState();
+    void replayAdvanceByTimer();
+    void replaySetError(int code, const QString& msg);
+    void replayEmitStateBurst();
+
     gcsdk::GalaxySession* sdk_ = nullptr;
     gcsdk::RoomService*   roomService_ = nullptr;
     gcsdk::ChatService*   chatService_ = nullptr;
@@ -478,6 +534,23 @@ private:
     bool leavePending_=false;
     bool inMatch_=false;
     bool recordEnabled_=false;
+    // —— 第 12 章 F-49：回放态（纯本地）——
+    std::unique_ptr<ReplaySession> replay_;   // 帧缓存/Reader/回合索引（cpp 内定义）
+    QTimer* replayTimer_ = nullptr;
+    bool replayActive_ = false;
+    bool replaySilent_ = false;               // true：静默应用（seek/批量），抑制特效信号
+    bool replayPlaying_ = false;
+    bool replayFinished_ = false;
+    int  replayFrameCount_ = 0;
+    int  replayFrameIndex_ = -1;
+    double replaySpeed_ = 1.0;
+    int  replayBatch_ = 1;                    // ★每 tick 推进帧数（高倍速批量播放，V12-2）
+    int  replayMismatchCount_ = 0;
+    int  replayFirstBadFrame_ = -1;
+    int  replayErrorCode_ = 0;
+    QString replayFile_;
+    QString replayError_;
+    QVariantList replayTurns_;
     bool gameDataReady_=false;                                 // G-07
     int  lastPveResult_ = 0;                                   // G-15
     bool pveEndNotified_ = false;   // ★#191：pveSessionEnded 单发去重（Dismiss 先于 PveLeaveRsp，

@@ -755,9 +755,12 @@ def check_replay_select():
             and "SgsReplayCatalog.entries()" in dlg
             and "gameClient.recordDir()" in dlg, "QML 直接访问文件系统")
     rp = code_only(read(REPLAY_PAGE))
-    r.check("V7-12e/录像帧解码仍未开工（replaySourceReady 恒 false，属 12.1）",
-            re.search(r'readonly property bool replaySourceReady:\s*false', rp) is not None,
-            "越界实现了解码")
+    # ★第 12 章已实现 12.1 帧解码：第 7 章「本期恒 false」的判据随之退役，
+    #   改为断言数据源就绪位**由真实回放状态驱动**（禁止再写死 false/true）。
+    r.check("V7-12e/回放数据源就绪位由 gameClient.replayActive 驱动（12.1 已接管）",
+            re.search(r'readonly property bool replaySourceReady:\s*gameClient\.replayActive',
+                      rp) is not None,
+            "replaySourceReady 未绑定真实回放状态")
     r.check("V7-12f/空目录有引导文案",
             "暂无录像文件" in read(REPLAY_DLG), "缺空态引导")
 

@@ -41,18 +41,8 @@ Item {
     readonly property bool overLimit: root.handLimit >= 0 && root.handCount > root.handLimit
     readonly property real artH: root.height * 0.76
     readonly property real bandH: root.height - root.artH
-    // 势力色（未知势力回落灰底，V8-13）
-    readonly property color kingdomColor: {
-        switch (root.kingdomName) {
-        case "魏": return SgsTheme.color.kingdomWei;
-        case "蜀": return SgsTheme.color.kingdomShu;
-        case "吴": return SgsTheme.color.kingdomWu;
-        case "群": return SgsTheme.color.kingdomQun;
-        case "晋": return SgsTheme.color.kingdomJin;
-        case "神": return SgsTheme.color.kingdomShen;
-        default:   return SgsTheme.color.disabled;
-        }
-    }
+    // 势力色（统一走 SgsTheme.kingdomColor，未知势力灰底，V8-13）
+    readonly property color kingdomColor: SgsTheme.kingdomColor(root.kingdomName)
 
     // ---- 武将图主体 (0,0,w,artH)；HeroNameTag 叠在其左上并溢出框外 ----
     Item {

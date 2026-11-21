@@ -55,6 +55,7 @@ INFO_LAYER = os.path.join(QML, "panels", "InfoCardLayer.qml")
 ASK_OVERLAY = os.path.join(QML, "panels", "AskOverlay.qml")
 QRC = os.path.join(QML, "qml.qrc")
 IDENT = os.path.join(QML, "js", "identity_table.js")
+THEME = os.path.join(QML, "theme", "SgsTheme.qml")
 
 GAME_H = os.path.join(CLIENT, "modules", "game", "include", "game_client.h")
 GAME_CPP = os.path.join(CLIENT, "modules", "game", "src", "game_client.cpp")
@@ -105,6 +106,7 @@ seat = code(SEAT)
 lay = code(LAYOUT)
 hand = code(HAND)
 myhero = code(MYHERO)
+theme = code(THEME)
 hdc = code(HDC)
 
 # ============================================================ 8.1 座位环
@@ -287,12 +289,14 @@ r.check("V8-28a/身份构成条 badge 数 = 人数（IdTable.composition(seatCou
 r.check("V8-28b/构成条只显公开配比、不含逐座位身份（零 player.role、零按座位号）",
         "roleComposition()" not in g and "player.role" not in ident
         and "IdTable.summary(root.seatCount)" in g)
-r.check("V8-4a/装备 5 个固定槽（武/防/−/+/宝），空槽占位不跳动",
-        '["武", "防", "−", "+", "宝"]' in seat and "equipSlots" in seat)
+r.check("V8-4a/装备槽数据驱动（槽数与徽标取 equipSlots/slotLabel），空槽占位不跳动",
+        "slotLabel" in seat and "root.equipSlots.length" in seat
+        and "model: 5" not in seat and '["武", "防"' not in seat)
 r.check("V8-4b/判定区最多 3 枚 JudgeMark（自绘，不用乐不思蜀图片）",
         "Math.min(root.judgeArea.length, 3)" in seat and "JudgeMark {" in seat)
-r.check("V8-13/未知势力兜底（kingdomColor 有 default 分支，不崩溃）",
-        "default:   return SgsTheme.color.disabled;" in seat)
+r.check("V8-13/未知势力兜底（kingdomColor 统一回落灰底，不崩溃）",
+        "SgsTheme.kingdomColor(" in seat
+        and "return c !== undefined ? c : root.color.disabled;" in theme)
 r.check("V8-10a/状态标记五类齐备（横置/翻面/托管/离线/逃跑），他人卡与本人框都接",
         all(("%s: root.player && root.player." % k) in seat
             for k in ("tied", "flipped", "trustee", "offline", "fled"))

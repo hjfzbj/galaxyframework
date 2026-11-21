@@ -123,6 +123,9 @@ Item {
 
                     // 新牌 200ms 金边描边（10.3.1 摸牌 ②）；只对「本批新增」下标生效
                     function maybeFlashNew() {
+                        // ★delegate 可能已被销毁（模型重置/回放 seek）：延迟回调里
+                        //   外层 id 不再可解析，先判空，避免 ReferenceError 告警。
+                        if (typeof root === "undefined" || root === null) return;
                         if (root.reduceMotion) return;
                         if (root.newFrom < 0 || index < root.newFrom || index >= root.n) return;
                         newEdge.opacity = 1.0;
@@ -219,11 +222,13 @@ Item {
     }
 
     // 8.11 表 #31：卡牌中文 tooltip（title=牌名 / body=中文描述全文）
+    // ★EXP-03：无描述时降级为「只显牌名」，不得整块不弹；
+    //   因此 shown 只要求有牌名，body 为空由 SgsTooltip 自行隐藏该行。
     // ★挂在 root 上（不在 Flickable 内），否则会被 clip:true 裁掉；
     //   SgsTooltip 的 anchorItem 用 mapToItem(parent) 自动处理坐标与越界翻转。
     SgsTooltip {
         objectName: "sgs.cardTooltip"
-        shown: root.hoveredCard !== null && root.hoverBody.length > 0
+        shown: root.hoveredCard !== null && root.hoverTitle.length > 0
         title: root.hoverTitle
         body: root.hoverBody
         anchorItem: root.hoveredCard

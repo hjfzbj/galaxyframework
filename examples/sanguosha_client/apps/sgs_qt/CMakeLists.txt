@@ -23,12 +23,19 @@ qt5_add_resources(QML_RES qml/qml.qrc)          # prefix "/qml"（S9-G02 依赖 
 qt5_add_resources(ART_RES resources/resources.qrc)  # prefix "/theme"（内置基线主题包）
 
 # ---- 3.4 / 3.9 / 3.8.7 的 C++ 侧实现 ----
-add_executable(sgs_qt WIN32
-    main.cpp
+# ★第 12 章：把「B 侧支撑 + QML 资源」抽成 OBJECT 库，供两个可执行目标共用：
+#   ① sgs_qt              正式客户端
+#   ② sgs_replay_viewer   录像查看器（tools/sgs_replay_viewer）
+#   两者用**同一份 main.cpp**（后者由 SGS_REPLAY_VIEWER 宏切换启动页），
+#   因此「回放画面 == 实时对局画面」是结构性成立，而不是靠两份代码人工对齐。
+#   ★用 OBJECT 库而不是 STATIC：目标文件直接进可执行文件，qrc 的静态注册器
+#     不会被链接器丢弃，无需 Q_INIT_RESOURCE。
+add_library(sgs_qt_support OBJECT
     art/SgsArtProvider.h        art/SgsArtProvider.cpp
     audio/SgsAudioProvider.h    audio/SgsAudioProvider.cpp
     audio/SgsAudioFallback.h    audio/SgsAudioFallback.cpp
     theme/SgsThemeStore.h       theme/SgsThemeStore.cpp
+    fonts/SgsFonts.h            fonts/SgsFonts.cpp
     clock/SgsMonotonicClock.h   clock/SgsMonotonicClock.cpp
     config/SgsServerConfig.h    config/SgsServerConfig.cpp
     config/SgsModeUiPolicy.h    config/SgsModeUiPolicy.cpp
@@ -38,10 +45,20 @@ add_executable(sgs_qt WIN32
     ${QML_RES}
     ${ART_RES})
 
-target_include_directories(sgs_qt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(sgs_qt_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# AUTOMOC 需要 Qt 头文件路径与 moc 可执行文件（由导入目标提供）
+# ★OBJECT 库也要拿到 game/gcsdk 的 include 目录（SgsServerConfig 等直接 include 其头文件）
+target_link_libraries(sgs_qt_support PUBLIC
+    game gcsdk sgs_core replay
+    Qt5::Core Qt5::Gui Qt5::Qml Qt5::Quick
+    Qt5::Network Qt5::WebSockets Qt5::Multimedia)
+
+add_executable(sgs_qt WIN32 main.cpp)
+target_link_libraries(sgs_qt PRIVATE sgs_qt_support)
 
 if (SGS_QT_USE_MOCK)
     target_compile_definitions(sgs_qt PRIVATE SGS_QT_USE_MOCK)
+    target_compile_definitions(sgs_qt_support PRIVATE SGS_QT_USE_MOCK)
 endif()
 
 target_link_libraries(sgs_qt PRIVATE

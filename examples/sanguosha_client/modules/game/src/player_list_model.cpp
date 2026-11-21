@@ -1,5 +1,6 @@
 // modules/game/src/player_list_model.cpp
 #include "player_list_model.h"
+#include "client_extra_data.h"
 #include "sgs/hero_db.h"
 #include "sgs/event.h"
 
@@ -90,11 +91,27 @@ void PlayerListModel::normalize(QVariantMap* row) {
     if (row == nullptr) return;
     const QString heroId = row->value(QStringLiteral("heroId")).toString();
     const sgs::HeroDef* hero = heroId.isEmpty() ? nullptr : sgs::hero_def(heroId.toStdString());
-    if (hero != nullptr && !row->contains(QStringLiteral("heroName"))) {
-        (*row)[QStringLiteral("heroName")] = QString::fromStdString(hero->name);
+    // ★第 13 章 EXP-02/EXP-04：新增包由客户端聚合层补位；界限突破按 base id 回退，
+    //   保证无图时主视觉仍有中文名与势力（不写死任何武将 id）。
+    QVariantMap extraHero;
+    if (hero == nullptr && !heroId.isEmpty()) {
+        extraHero = sgs_extra::extra().heroInfo(heroId);
+        if (extraHero.isEmpty()) {
+            hero = sgs::hero_def(sgs_extra::ExtraGameData::baseHeroId(heroId).toStdString());
+        }
     }
-    if (hero != nullptr && !row->contains(QStringLiteral("kingdom"))) {
+    // ★命中权威表就**覆盖**：upsertPlayer 换 heroId 后，旧行的 heroName/kingdom 是上一个
+    //   武将的，若只在“缺键”时补，界面会长期显示旧名字（EXP-04 实测踩到）。
+    if (!extraHero.isEmpty()) {
+        (*row)[QStringLiteral("heroName")] = extraHero.value(QStringLiteral("name"));
+        (*row)[QStringLiteral("kingdom")] = extraHero.value(QStringLiteral("kingdom"));
+    } else if (hero != nullptr) {
+        (*row)[QStringLiteral("heroName")] = QString::fromStdString(hero->name);
         (*row)[QStringLiteral("kingdom")] = static_cast<int>(hero->kingdom);
+    } else if (!heroId.isEmpty()) {
+        // 未知 id：显示 id 本身 + 「?」势力（不沿用上一个武将，也不崩溃）
+        (*row)[QStringLiteral("heroName")] = heroId;
+        (*row)[QStringLiteral("kingdom")] = -1;
     }
     (*row)[QStringLiteral("kingdomName")] =
         kingdom_name(static_cast<uint32_t>(row->value(QStringLiteral("kingdom")).toUInt()));

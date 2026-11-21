@@ -8,6 +8,8 @@
 // ★GameStart/Snapshot 的应用逻辑与 --replay 共用 sgs_apply_* 自由函数，
 //   避免"录制一套、回放另一套"导致逐帧 fp 漂移。
 #include "game_client.h"
+#include "client_extra_data.h"
+#include "game_client_replay_internal.h"
 #include "variant_list_model.h"
 #include "gcsdk/session/galaxy_session.h"
 #include "gcsdk/service/room_service.h"
@@ -1272,13 +1274,21 @@ QVariantList GameClient::heroCatalog() {
         m[QStringLiteral("pack")]        = heroPackId_;
         out.push_back(m);
     }
+    // 第 13 章 EXP-02：新增武将包（数据文件）追加到候选池；同 id 以 sgs_core 为准。
+    for (const QVariant& v : sgs_extra::extra().catalog()) {
+        const QVariantMap m = v.toMap();
+        if (sgs::hero_def(m.value(QStringLiteral("id")).toString().toStdString()) != nullptr)
+            continue;
+        out.push_back(m);
+    }
     return out;
 }
 
 // ★7.1.2：某卡牌包在本地实际有多少张（0 = 本地未部署，UI 不展示该包）
 int GameClient::cardCountOfPack(const QString& pack) {
     if (pack.isEmpty()) return 0;
-    return int(sgs::build_deck(std::vector<std::string>{pack.toStdString()}).size());
+    return int(sgs::build_deck(std::vector<std::string>{pack.toStdString()}).size()) +
+           sgs_extra::extra().cardCountOfPack(pack);
 }
 
 void GameClient::leavePveSession() {
@@ -1437,7 +1447,22 @@ QVariantMap GameClient::heroInfo(const QString& heroId) {
     QVariantMap out;
     if (heroId.isEmpty()) return out;
     const sgs::HeroDef* h = sgs::hero_def(heroId.toStdString());
-    if (h == nullptr) return out;      // 未加载数据或未知武将 → 空 map（UI 走占位）
+    if (h == nullptr) {
+        // 新增包：先查聚合层；再按 base id 回落（guanyu@jxts → guanyu，EXP-04 占位名）。
+        const QVariantMap ex = sgs_extra::extra().heroInfo(heroId);
+        if (!ex.isEmpty()) return ex;
+        const sgs::HeroDef* base =
+            sgs::hero_def(sgs_extra::ExtraGameData::baseHeroId(heroId).toStdString());
+        if (base == nullptr) return out;   // 未知武将 → 空 map（UI 走占位）
+        out[QStringLiteral("id")]     = heroId;
+        out[QStringLiteral("name")]   = QString::fromStdString(base->name);
+        out[QStringLiteral("kingdom")] = int(base->kingdom);
+        out[QStringLiteral("kingdomName")] = kingdomDisplayName(int(base->kingdom));
+        out[QStringLiteral("male")]   = base->male;
+        out[QStringLiteral("maxHp")]  = base->max_hp;
+        out[QStringLiteral("lord")]   = base->lord;
+        return out;
+    }
     out[QStringLiteral("id")]     = QString::fromStdString(h->id);
     out[QStringLiteral("name")]   = QString::fromStdString(h->name);
     out[QStringLiteral("kingdom")] = int(h->kingdom);
@@ -1452,7 +1477,13 @@ QVariantList GameClient::heroSkills(const QString& heroId) {
     QVariantList out;
     if (heroId.isEmpty()) return out;
     const sgs::HeroDef* h = sgs::hero_def(heroId.toStdString());
-    if (h == nullptr) return out;
+    if (h == nullptr) {
+        // 新增包 / 界限突破：聚合层命中即用；否则按 base id 回落基础技能。
+        const QVariantList ex = sgs_extra::extra().heroSkills(heroId);
+        if (!ex.isEmpty()) return ex;
+        h = sgs::hero_def(sgs_extra::ExtraGameData::baseHeroId(heroId).toStdString());
+        if (h == nullptr) return out;
+    }
     for (const sgs::HeroSkillDef& sk : h->skills) {
         QVariantMap m;
         m[QStringLiteral("id")]     = QString::fromStdString(sk.id);
@@ -1483,7 +1514,11 @@ QVariantList GameClient::heroSkills(const QString& heroId) {
 // ============================================================
 QString GameClient::cardDesc(const QString& code) {
     if (code.isEmpty()) return QString();
-    return cardDescMap_.value(code);
+    const QString d = cardDescMap_.value(code);
+    if (!d.isEmpty()) return d;
+    QString ex;
+    if (sgs_extra::extra().cardDesc(code, &ex)) return ex;
+    return QString();
 }
 
 // ★契约扩项①（2026-11-16）：raw CardId → 卡牌中文名。
@@ -1599,6 +1634,8 @@ void GameClient::setRecordEnabled(bool v) {
 void GameClient::setJsonLogPath(const QString& path) { jsonLogPath_ = path; }
 
 void GameClient::openRecorder() {
+    // ★第 12 章：回放态绝不写录像（回放会重放同一条 GameStart）
+    if (replayActive_) return;
     if (!recordEnabled_ || recordDir_.isEmpty() || recorder_ != nullptr) return;
     // ★方案书 12.4：mode_YYYYMMDD_HHMMSS_<id>_rXX.sgsr（id：普通场/PVE 取各自的 id）
     const quint64 key = (sessionId_ != 0) ? sessionId_ : roomId_;
@@ -1629,6 +1666,8 @@ void GameClient::openRecorder() {
     recordedFrames_ = 0;
 }
 void GameClient::recordFrame(quint16 msgId, const QByteArray& payload) {
+    // ★第 12 章：回放态绝不写录像
+    if (replayActive_) return;
     if (recorder_ == nullptr || !recorder_->is_open()) return;
     sgs::replay::RecordFrame f;
     f.seq      = recordedFrames_ + 1;
@@ -1855,8 +1894,17 @@ void GameClient::refreshPlayersFromState() {
         // ★变量名不能用 slots：Qt5 的 `slots` 宏会把 `QVariantList slots;` 展开成
         //   `QVariantList ;`（declaration does not declare anything），编译失败。
         QVariantList equipSlotRows;
-        for (int si = 0; si < 5; ++si) {
+        // ★13.1「新增装备类型/槽位」：槽位徽标由后端随每槽下发，QML 侧不内置字表；
+        //   槽数直接取自核心 equip_slots 数组长度，标签表只按顺序补行，
+        //   两者数量不一致时编译期即失败（不在两处各写一个魔数 5）。
+        static const char* const kEquipSlotLabels[] = {"武", "防", "−", "+", "宝"};
+        constexpr int kSlotCount =
+            int(sizeof(ps.equip_slots) / sizeof(ps.equip_slots[0]));
+        static_assert(sizeof(kEquipSlotLabels) / sizeof(kEquipSlotLabels[0]) == kSlotCount,
+                      "equip slot label table must match sgs::PlayerState::equip_slots");
+        for (int si = 0; si < kSlotCount; ++si) {
             QVariantMap cm;
+            cm[QStringLiteral("slotLabel")] = QString::fromUtf8(kEquipSlotLabels[si]);
             for (const sgs::CardId& c : ps.equip_slots[si]) {
                 if (c.raw == 0) continue;
                 cm[QStringLiteral("rawId")] = c.raw;
@@ -2090,20 +2138,26 @@ void GameClient::applyStart(const QByteArray& p) {
     lastGameStartPush_ = p;
     lastStateFp_ = state_->fingerprint64();
 
-    refreshPlayersFromState();
     setSelfHand(hand);
-    refreshSelfSeatInfo();
     openRecorder();
+    // ★第 12 章：回放 seek 静默应用期间不做模型重建/信号广播（否则一次跳转会
+    //   重放上百次 UI 刷新而卡死）；跳转结束由 replayEmitStateBurst 统一刷新一次。
+    if (!replaySilent_) {
+        refreshPlayersFromState();
+        refreshSelfSeatInfo();
+    }
     // ★GameStartPush 入帧：录像缺它就没有初始态，回放从第一帧起 fp 漂移。
     recordFrame(kMsgGameStart, p);
 
-    emit gameStateChanged();
-    if (!wasInRoom) emit roomStateChanged();
-    emit roomInfoUpdated();
-    emit playersUpdated();
-    emit turnChanged(turnSeat_);
-    emit phaseChanged(phaseId_);
-    emit selfSeatUpdated();
+    if (!replaySilent_) {
+        emit gameStateChanged();
+        if (!wasInRoom) emit roomStateChanged();
+        emit roomInfoUpdated();
+        emit playersUpdated();
+        emit turnChanged(turnSeat_);
+        emit phaseChanged(phaseId_);
+        emit selfSeatUpdated();
+    }
 
     QVariantMap jf;
     jf[QStringLiteral("seat_count")] = info.seat_count;
@@ -2147,23 +2201,26 @@ void GameClient::applyEvent(const QByteArray& p) {
         }
         if (e.type == sgs::EventType::TurnChange) {
             turnSeat_ = e.seat;
-            emit turnChanged(turnSeat_);
+            if (!replaySilent_) emit turnChanged(turnSeat_);
             handChanged = true;     // 回合切换 → 可出牌集合变化
         } else if (e.type == sgs::EventType::PhaseChange) {
             phaseId_ = e.value;
-            emit phaseChanged(phaseId_);
+            if (!replaySilent_) emit phaseChanged(phaseId_);
             handChanged = true;
         }
-        if (handChanged) setSelfHand(selfHand_);
+        if (handChanged && !replaySilent_) setSelfHand(selfHand_);
 
         // ★G-04：座位表此前只在 GameStart / Snapshot / SeatState 三处刷新，
         //   伤害、装备变动、横置翻面、亮身份在座位行上**完全不刷新**。
         //   只在 state_ 上 apply 后才刷新，不写回 state_，故不影响 state_fp。
-        refreshPlayersFromState();
-        // 座位表重建后本人信息（含 G-11 的 marks/grantedSkills）与模型信号同步跟上，
-        //   否则 QML 侧 selfSeatInfo 仍是旧快照（V2-12 依赖）。
-        refreshSelfSeatInfo();
-        emit playersUpdated();
+        // ★第 12 章：seek 静默期跳过逐帧重建与广播，跳转结束统一刷新一次。
+        if (!replaySilent_) {
+            refreshPlayersFromState();
+            // 座位表重建后本人信息（含 G-11 的 marks/grantedSkills）与模型信号同步跟上，
+            //   否则 QML 侧 selfSeatInfo 仍是旧快照（V2-12 依赖）。
+            refreshSelfSeatInfo();
+            emit playersUpdated();
+        }
 
         QVariantMap em;
         em[QStringLiteral("seq")]    = static_cast<qlonglong>(seq);
@@ -2297,7 +2354,8 @@ void GameClient::applyEvent(const QByteArray& p) {
             em[QStringLiteral("fromArea")] = fld_i64(payload, 1, &fa) ? int(fa) : -1;
             em[QStringLiteral("toArea")]   = fld_i64(payload, 3, &ta) ? int(ta) : -1;
         }
-        emit eventPushed(em);
+        // ★第 12 章：回放 seek 时不重放特效（否则一次跳转会喷出上百条演出）
+        if (!replaySilent_) emit eventPushed(em);
 
         if (!e.skill_id.empty()) {
             QVariantMap jf;
@@ -2306,7 +2364,8 @@ void GameClient::applyEvent(const QByteArray& p) {
             jf[QStringLiteral("seat")]  = e.seat;
             jf[QStringLiteral("skill")] = QString::fromStdString(e.skill_id);
             jsonLog(QStringLiteral("skill"), jf);
-            emit skillTriggered(QString::fromStdString(e.skill_id));
+            if (!replaySilent_)
+                emit skillTriggered(QString::fromStdString(e.skill_id));
         }
         // ★L5 确定性对拍：每条 EventPush 都要落日志（含无技能事件）。
         QVariantMap ef;
@@ -2318,7 +2377,7 @@ void GameClient::applyEvent(const QByteArray& p) {
     }
     lastStateFp_ = state_->fingerprint64();
     recordFrame(kMsgEventPush, p);
-    emit gameStateChanged();
+    if (!replaySilent_) emit gameStateChanged();
 }
 
 void GameClient::applySnapshot(const QByteArray& p) {
@@ -2346,9 +2405,11 @@ void GameClient::applySnapshot(const QByteArray& p) {
     turnSeat_ = state_->data_.current_seat;
     phaseId_  = int(state_->data_.current_phase);
 
-    refreshPlayersFromState();
     setSelfHand(hand);
-    refreshSelfSeatInfo();
+    if (!replaySilent_) {
+        refreshPlayersFromState();
+        refreshSelfSeatInfo();
+    }
 
     lastStateFp_ = state_->fingerprint64();
     const QByteArray fp = fld_bytes(p, 8);
@@ -2359,11 +2420,13 @@ void GameClient::applySnapshot(const QByteArray& p) {
     }
     recordFrame(kMsgSnapshot, p);
 
-    emit gameStateChanged();
-    emit playersUpdated();
-    emit turnChanged(turnSeat_);
-    emit phaseChanged(phaseId_);
-    emit selfSeatUpdated();
+    if (!replaySilent_) {
+        emit gameStateChanged();
+        emit playersUpdated();
+        emit turnChanged(turnSeat_);
+        emit phaseChanged(phaseId_);
+        emit selfSeatUpdated();
+    }
 }
 
 void GameClient::applySeatState(const QByteArray& p) {
@@ -2379,11 +2442,15 @@ void GameClient::applySeatState(const QByteArray& p) {
         }
     }
     lastStateFp_ = state_->fingerprint64();
-    refreshPlayersFromState();
-    refreshSelfSeatInfo();
+    if (!replaySilent_) {
+        refreshPlayersFromState();
+        refreshSelfSeatInfo();
+    }
     recordFrame(kMsgSeatState, p);
-    emit gameStateChanged();
-    emit playersUpdated();
+    if (!replaySilent_) {
+        emit gameStateChanged();
+        emit playersUpdated();
+    }
 }
 
 void GameClient::assertOptionsConsistent(int askType, int seat, const QVariantList& opts) {
@@ -3595,6 +3662,13 @@ bool sgs_load_game_data(const QString& dataDir, QString* err, QString* heroPackO
     }
 
     sgs::init_game_data();
+    // 第 13 章 13.1：数据目录新增 heroes_<pack>.json / cards_<pack>.json 的客户端聚合。
+    //   只读目录、只增不改：sgs_core 仍是 standard 的唯一权威，此处只补新包。
+    {
+        const QString heroDir = heroPath.isEmpty() ? QString() : QFileInfo(heroPath).absolutePath();
+        const QString cardDir = QFileInfo(cardPath).absolutePath();
+        sgs_extra::extra().load(heroDir, cardDir);
+    }
     return true;
 }
 

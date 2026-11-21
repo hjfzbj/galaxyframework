@@ -110,11 +110,16 @@ Item {
 
                     Text {
                         width: parent.width
+                        // ★13.1「新增武将」：界限突破等长名必须完整可辨，不能 elide 成「关羽…」。
+                        //   单行内按宽度自动缩字号，最低到 caption；短名保持原字号。
+                        height: SgsTheme.font.title * 1.5
                         horizontalAlignment: Text.AlignHCenter
                         text: String(heroCard.info && heroCard.info.name ? heroCard.info.name
                                  : (heroCard.hid.length > 0 ? heroCard.hid : "—"))
                         color: SgsTheme.color.textMain
                         font.pixelSize: SgsTheme.font.title
+                        fontSizeMode: Text.Fit
+                        minimumPixelSize: SgsTheme.font.caption
                         elide: Text.ElideRight
                         maximumLineCount: 1
                     }

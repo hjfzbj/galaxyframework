@@ -58,6 +58,9 @@ if(SGS_BUILD_HEADLESS)
 endif()
 if(SGS_BUILD_QT_GUI)
     add_subdirectory(apps/sgs_qt)           # target: sgs_qt
+    # ★第 12 章 F-49：录像查看器独立可执行目标（复用 apps/sgs_qt 的
+    #   main.cpp / QML 资源 / sgs_qt_support，必须在其后添加）
+    add_subdirectory(tools/sgs_replay_viewer)  # target: sgs_replay_viewer
 endif()
 
 # ---- UI 方案书 2.3 第 1 条 / 总体方案书 2.6.5：五个规则 JSON 随安装只读落盘 ----

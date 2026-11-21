@@ -3,6 +3,7 @@
 // ★本文件**不连接服务端、不引用 gcsdk**：UI 团队可在没有服务端、没有网络栈
 //   的环境里用 QML 预览器独立调试全界面。
 #include "mock_game_client.h"
+#include "client_extra_data.h"
 #include "variant_list_model.h"
 // ★#192：沿用 G-07 共享的数据加载入口（sgs_load_game_data 声明在 game_client.h，
 //   实现同库内，Mock 构建也能链接）。不发网络，只为「武将目录/技能说明」填真数据位。
@@ -12,6 +13,9 @@
 #include "sgs/hero_db.h"
 
 #include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 #include <QVector>
 #include <algorithm>
@@ -52,6 +56,45 @@ const char* const kFakeHero[8] = {
     "liubei", "guanyu", "caocao", "simayi", "zhaoyun", "sunquan", "lvbu", "diaochan"
 };
 const char* const kFakeHandNames[5] = {"杀", "闪", "桃", "过河拆桥", "无中生有"};
+
+// ★第 13 章 EXP-03：把数据文件里的 CardType 名映射为 sgs::CardType 枚举值。
+//   未知类型回落到 BASIC（UI 仍按名字占位显示，不崩、不猜类型）。
+int cardTypeFromName(const QString& name) {
+    const QString t = name.trimmed().toUpper();
+    if (t == QLatin1String("TRICK_DELAYED"))    return 1;
+    if (t == QLatin1String("TRICK_INSTANT"))    return 2;
+    if (t == QLatin1String("EQUIP_WEAPON"))     return 3;
+    if (t == QLatin1String("EQUIP_ARMOR"))      return 4;
+    if (t == QLatin1String("EQUIP_HORSE_MINUS")) return 5;
+    if (t == QLatin1String("EQUIP_HORSE_PLUS")) return 6;
+    if (t == QLatin1String("EQUIP_TREASURE"))   return 7;
+    return 0;
+}
+
+// ★EXP-04：与 GameClient 同口径的势力中文名（未知名显示「?」，不编造）。
+QString kingdomDisplayName(int kingdom) {
+    switch (kingdom) {
+    case 0: return QStringLiteral("蜀");
+    case 1: return QStringLiteral("吴");
+    case 2: return QStringLiteral("魏");
+    case 3: return QStringLiteral("群");
+    case 4: return QStringLiteral("晋");
+    case 5: return QStringLiteral("神");
+    }
+    return QStringLiteral("?");
+}
+
+// 装备槽位（EquipSlotView：0 武器 / 1 防具 / 2 −1 马 / 3 +1 马 / 4 宝物）
+int equipSlotOfType(int type) {
+    switch (type) {
+    case 3: return 0;
+    case 4: return 1;
+    case 5: return 2;
+    case 6: return 3;
+    case 7: return 4;
+    default: return -1;
+    }
+}
 }
 
 MockGameClient::MockGameClient(QObject* parent)
@@ -132,6 +175,24 @@ void MockGameClient::setRecordEnabled(bool v) {
 // ---------------------------------------------------------------------------
 // ① 8 人假座位表
 // ---------------------------------------------------------------------------
+namespace {
+// ★13.1「新增装备类型/槽位」：槽位徽标唯一来源（与 sgs::EquipSlot 同序）。
+const char* const kEquipSlotLabels[5] = {"武", "防", "−", "+", "宝"};
+QString equipSlotLabel(int i) {
+    return (i >= 0 && i < 5) ? QString::fromUtf8(kEquipSlotLabels[i]) : QString();
+}
+// 非 demo 与真实客户端一致：始终给出 5 个带 slotLabel 的空槽，UI 才不会整列消失。
+QVariantList makeEmptyEquipSlots() {
+    QVariantList out;
+    for (int k = 0; k < 5; ++k) {
+        QVariantMap m;
+        m[QStringLiteral("slotLabel")] = equipSlotLabel(k);
+        out << m;
+    }
+    return out;
+}
+}  // namespace
+
 void MockGameClient::buildFakeSeats(int seatCount, bool ready) {
     if (seatCount < 2) seatCount = 2;
     if (seatCount > 8) seatCount = 8;
@@ -154,6 +215,7 @@ void MockGameClient::buildFakeSeats(int seatCount, bool ready) {
         s[QStringLiteral("alive")]     = true;
         s[QStringLiteral("online")]    = true;
         s[QStringLiteral("equips")]    = QVariantList{};
+        s[QStringLiteral("equipSlots")] = makeEmptyEquipSlots();
         if (demo) applyDemoSeat(s, i);
         list.append(s);
     }
@@ -176,6 +238,34 @@ void MockGameClient::buildFakeHandCards() {
     const int n = (demoScene_ == QStringLiteral("full"))
                       ? std::max(0, std::min(20, demoHandCount_)) : 5;
     QVariantList cards;
+    // ★第 13 章 EXP-03：`SGS_MOCK_HAND_CARDS=A,B` 用真实卡牌库（含数据目录新增卡）
+    //   钉住手牌，用于验证「新 code 无图占位 + 名称/类型映射」。只改假数据，不发协议。
+    const QString handEnv = qEnvironmentVariable("SGS_MOCK_HAND_CARDS").trimmed();
+    if (!handEnv.isEmpty()) {
+        const QStringList codes = handEnv.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        int i = 0;
+        for (QString code : codes) {
+            code = code.trimmed();
+            const QVariantMap info = sgs_extra::extra().card(code);
+            QVariantMap c;
+            c[QStringLiteral("id")]       = 1000 + i;
+            c[QStringLiteral("code")]     = code;
+            c[QStringLiteral("nameCn")]   =
+                info.value(QStringLiteral("name")).toString().isEmpty()
+                    ? code : info.value(QStringLiteral("name")).toString();
+            c[QStringLiteral("name")]     = c[QStringLiteral("nameCn")];
+            c[QStringLiteral("type")]     =
+                cardTypeFromName(info.value(QStringLiteral("type")).toString());
+            c[QStringLiteral("cardType")] = c[QStringLiteral("type")];
+            c[QStringLiteral("suit")]     = i % 4;
+            c[QStringLiteral("rank")]     = 1 + (i % 13);
+            cards.append(c);
+            ++i;
+        }
+        handCardsModel_->setCards(cards);
+        handCardsModel_->setPlayableIds(QVector<uint32_t>{1000u});
+        return;
+    }
     for (int i = 0; i < n; ++i) {
         QVariantMap c;
         c[QStringLiteral("id")]   = 1000 + i;
@@ -212,10 +302,18 @@ void MockGameClient::applyDemoSeat(QVariantMap& s, int index) {
     s[QStringLiteral("trustee")] = (index == 3);
     s[QStringLiteral("online")]  = (index != 4);
     s[QStringLiteral("fled")]    = (index == 6);
-    // ⑤ 装备 5 槽（M8-4）：1 号位满配、2 号位两件、其余空槽（空槽 = 空 map）
-    auto slot = [](const char* nameCn, int type, int range,
+    // ⑤ 装备槽（M8-4）：1 号位满配、2 号位两件、其余空槽。
+    //   ★13.1「新增装备类型/槽位」：槽位徽标由 Mock 随每槽下发（与 sgs::EquipSlot 同序），
+    //     QML 侧不内置字表；空槽也带 slotLabel，保证空槽占位不丢徽标。
+    auto emptySlot = [](int i) {
+        QVariantMap m;
+        m[QStringLiteral("slotLabel")] = equipSlotLabel(i);
+        return m;
+    };
+    auto slot = [](int slotIndex, const char* nameCn, int type, int range,
                    const char* suitName, const char* rankName, int raw) {
         QVariantMap m;
+        m[QStringLiteral("slotLabel")] = equipSlotLabel(slotIndex);
         m[QStringLiteral("rawId")]    = raw;
         m[QStringLiteral("code")]     = QString::fromUtf8("MOCK");
         m[QStringLiteral("nameCn")]   = QString::fromUtf8(nameCn);
@@ -228,18 +326,59 @@ void MockGameClient::applyDemoSeat(QVariantMap& s, int index) {
     };
     QVariantList equips;
     if (index == 1) {
-        equips << slot("青龙偃月刀", 3, 3, "黑桃", "5", 5001)
-               << slot("八卦阵",     4, 0, "梅花", "2", 5002)
-               << slot("赤兔",       5, 0, "红桃", "5", 5003)
-               << slot("的卢",       6, 0, "梅花", "5", 5004)
-               << slot("白银狮子",   7, 0, "方块", "A", 5005);
+        equips << slot(0, "青龙偃月刀", 3, 3, "黑桃", "5", 5001)
+               << slot(1, "八卦阵",     4, 0, "梅花", "2", 5002)
+               << slot(2, "赤兔",       5, 0, "红桃", "5", 5003)
+               << slot(3, "的卢",       6, 0, "梅花", "5", 5004)
+               << slot(4, "白银狮子",   7, 0, "方块", "A", 5005);
     } else if (index == 2) {
-        equips << slot("诸葛连弩", 3, 1, "方块", "A", 5006)
-               << QVariantMap()
-               << slot("大宛",     5, 0, "黑桃", "K", 5007)
-               << QVariantMap() << QVariantMap();
+        equips << slot(0, "诸葛连弩", 3, 1, "方块", "A", 5006)
+               << emptySlot(1)
+               << slot(2, "大宛",     5, 0, "黑桃", "K", 5007)
+               << emptySlot(3) << emptySlot(4);
     } else {
-        for (int k = 0; k < 5; ++k) equips << QVariantMap();
+        for (int k = 0; k < 5; ++k) equips << emptySlot(k);
+    }
+    // ★第 13 章 EXP-03：`SGS_MOCK_EQUIPS=CODE,...` 给本人座位按类型归位装备槽，
+    //   用于验证「数据目录新增卡 → 装备区正确落槽」。只改假数据。
+    if (index == 0) {
+        const QString eqEnv = qEnvironmentVariable("SGS_MOCK_EQUIPS").trimmed();
+        if (!eqEnv.isEmpty()) {
+            equips.clear();
+            for (int k = 0; k < 5; ++k) equips << emptySlot(k);
+            int raw = 6000;
+            for (QString code : eqEnv.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                code = code.trimmed();
+                const QVariantMap info = sgs_extra::extra().card(code);
+                const int type = cardTypeFromName(info.value(QStringLiteral("type")).toString());
+                const int slotIdx = equipSlotOfType(type);
+                if (slotIdx < 0) continue;
+                QVariantMap m;
+                m[QStringLiteral("slotLabel")] = equipSlotLabel(slotIdx);
+                m[QStringLiteral("rawId")]    = raw++;
+                m[QStringLiteral("code")]     = code;
+                m[QStringLiteral("nameCn")]   =
+                    info.value(QStringLiteral("name")).toString().isEmpty()
+                        ? code : info.value(QStringLiteral("name")).toString();
+                m[QStringLiteral("type")]     = type;
+                m[QStringLiteral("cardType")] = type;
+                m[QStringLiteral("range")]    = info.value(QStringLiteral("range")).toInt();
+                m[QStringLiteral("suitName")] = QStringLiteral("黑桃");
+                m[QStringLiteral("rankName")] = QStringLiteral("A");
+                equips[slotIdx] = m;
+            }
+        }
+    }
+    // ★13.1 演练：SGS_MOCK_EQUIP_SLOTS=<n>（n>5）追加扩展槽，
+    //   仅用于证明 QML「按 equipSlots 数组长度渲染」，不改任何 QML。
+    bool slotsOk = false;
+    const int slotsWanted = qEnvironmentVariable("SGS_MOCK_EQUIP_SLOTS").toInt(&slotsOk);
+    if (slotsOk && slotsWanted > equips.size()) {
+        for (int k = equips.size(); k < slotsWanted; ++k) {
+            QVariantMap m;
+            m[QStringLiteral("slotLabel")] = QStringLiteral("扩展%1").arg(k - 4);
+            equips << m;
+        }
     }
     s[QStringLiteral("equipSlots")] = equips;
     // ⑥ 判定区（M8-4）：1 号位两张、2 号位一张
@@ -253,6 +392,24 @@ void MockGameClient::applyDemoSeat(QVariantMap& s, int index) {
     };
     if (index == 1)      judge << jm("乐不思蜀", 1) << jm("闪电", 1);
     else if (index == 2) judge << jm("兵粮寸断", 1);
+    // ★第 13 章 EXP-03：`SGS_MOCK_JUDGES=CODE,...` 给本人判定区放数据目录新增卡。
+    if (index == 0) {
+        const QString jdEnv = qEnvironmentVariable("SGS_MOCK_JUDGES").trimmed();
+        if (!jdEnv.isEmpty()) {
+            judge.clear();
+            for (QString code : jdEnv.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                code = code.trimmed();
+                const QVariantMap info = sgs_extra::extra().card(code);
+                const QString nm = info.value(QStringLiteral("name")).toString();
+                QVariantMap m;
+                m[QStringLiteral("nameCn")] = nm.isEmpty() ? code : nm;
+                m[QStringLiteral("code")]   = code;
+                m[QStringLiteral("type")]   =
+                    cardTypeFromName(info.value(QStringLiteral("type")).toString());
+                judge << m;
+            }
+        }
+    }
     s[QStringLiteral("judgeArea")] = judge;
 }
 
@@ -618,6 +775,11 @@ void MockGameClient::buildFakeRoomList() {
     //   current_players / max_players / state / encrypted / locked / label
     //   —— 与真实 RoomService.roomListReceived 同名。
     QVariantList rooms;
+    // ★第 13 章 EXP-07：`SGS_MOCK_ALLOW_SPECTATE=1` 让房间行带 allow_spectate=true，
+    //   验证「房间允许旁观才显示旁观入口」；默认 false（真实服务端基线）。
+    const bool allowSpectate =
+        qEnvironmentVariableIsSet("SGS_MOCK_ALLOW_SPECTATE")
+        && qEnvironmentVariableIntValue("SGS_MOCK_ALLOW_SPECTATE") != 0;
     for (int i = 0; i < 3; ++i) {
         QVariantMap r;
         r[QStringLiteral("room_id")]         = 100001 + i;
@@ -630,6 +792,7 @@ void MockGameClient::buildFakeRoomList() {
         r[QStringLiteral("state")]           = 0;
         r[QStringLiteral("encrypted")]       = false;
         r[QStringLiteral("locked")]          = false;
+        r[QStringLiteral("allow_spectate")]  = allowSpectate;
         r[QStringLiteral("label")]           = QStringLiteral("Mock 房间 %1;mode=identity_normal").arg(i + 1);
         rooms.append(r);
     }
@@ -741,6 +904,32 @@ void MockGameClient::getModeInfo() {
     arena[QStringLiteral("min_seats")]    = 5;
     arena[QStringLiteral("max_seats")]    = 5;
     modes.append(arena);
+    // ★第 13 章 EXP-01：`SGS_MOCK_MODES` 注入自定义模式（JSON 数组，字段同 0x1040），
+    //   用于演练「数据目录/服务端新增模式 → 大厅自动出现入口、人数下拉跟随 min/max」。
+    //   只影响 Mock 回执，不改任何公共 API，也不改 UI。
+    // ★QString 直取（qEnvironmentVariable）而非 fromUtf8(qgetenv)：
+    //   Windows 环境块是 UTF-16，qgetenv 会转成本地 8 位（GBK），中文 display_name 会花屏。
+    const QString modeEnv = qEnvironmentVariable("SGS_MOCK_MODES").trimmed();
+    if (!modeEnv.isEmpty()) {
+        QJsonParseError perr;
+        const QJsonDocument doc = QJsonDocument::fromJson(modeEnv.toUtf8(), &perr);
+        if (perr.error == QJsonParseError::NoError && doc.isArray()) {
+            for (const QJsonValue& v : doc.array()) {
+                const QJsonObject o = v.toObject();
+                const QString id = o.value(QStringLiteral("mode_id")).toString();
+                if (id.isEmpty()) continue;
+                QVariantMap m;
+                m[QStringLiteral("mode_id")]      = id;
+                m[QStringLiteral("display_name")] =
+                    o.value(QStringLiteral("display_name")).toString(id);
+                m[QStringLiteral("min_seats")] =
+                    o.value(QStringLiteral("min_seats")).toInt(2);
+                m[QStringLiteral("max_seats")] =
+                    o.value(QStringLiteral("max_seats")).toInt(8);
+                modes.append(m);
+            }
+        }
+    }
     emit modeInfoReceived(true, 0, modes);
 }
 
@@ -828,26 +1017,74 @@ int MockGameClient::handLimitOf(int seat) {
 QVariantMap MockGameClient::heroInfo(const QString& heroId) {
     QVariantMap out;
     if (heroId.isEmpty()) return out;
-    out[QStringLiteral("id")] = heroId;
-    out[QStringLiteral("name")] = heroId;      // Mock 不加载数据：以 id 占位
+    const sgs::HeroDef* h = sgs::hero_def(heroId.toStdString());
+    if (h == nullptr) {
+        const QVariantMap ex = sgs_extra::extra().heroInfo(heroId);
+        if (!ex.isEmpty()) return ex;
+        const sgs::HeroDef* base =
+            sgs::hero_def(sgs_extra::ExtraGameData::baseHeroId(heroId).toStdString());
+        if (base == nullptr) {
+            out[QStringLiteral("id")] = heroId;
+            out[QStringLiteral("name")] = heroId;   // 未知武将：以 id 占位
+            return out;
+        }
+        out[QStringLiteral("id")] = heroId;
+        out[QStringLiteral("name")] = QString::fromStdString(base->name);
+        out[QStringLiteral("kingdom")] = int(base->kingdom);
+        out[QStringLiteral("kingdomName")] = kingdomDisplayName(int(base->kingdom));
+        out[QStringLiteral("male")] = base->male;
+        out[QStringLiteral("maxHp")] = base->max_hp;
+        out[QStringLiteral("lord")] = base->lord;
+        return out;
+    }
+    out[QStringLiteral("id")] = QString::fromStdString(h->id);
+    out[QStringLiteral("name")] = QString::fromStdString(h->name);
+    out[QStringLiteral("kingdom")] = int(h->kingdom);
+    out[QStringLiteral("kingdomName")] = kingdomDisplayName(int(h->kingdom));
+    out[QStringLiteral("male")] = h->male;
+    out[QStringLiteral("maxHp")] = h->max_hp;
+    out[QStringLiteral("lord")] = h->lord;
     return out;
 }
 
 QVariantList MockGameClient::heroSkills(const QString& heroId) {
     QVariantList out;
     if (heroId.isEmpty()) return out;
-    QVariantMap m;
-    m[QStringLiteral("id")]     = heroId;
-    m[QStringLiteral("name")]   = heroId;
-    m[QStringLiteral("locked")] = false;
-    m[QStringLiteral("lord")]   = false;
-    m[QStringLiteral("desc")]   = QStringLiteral("（Mock）技能描述占位");
-    out.push_back(m);
+    const sgs::HeroDef* h = sgs::hero_def(heroId.toStdString());
+    if (h == nullptr) {
+        const QVariantList ex = sgs_extra::extra().heroSkills(heroId);
+        if (!ex.isEmpty()) return ex;
+        h = sgs::hero_def(sgs_extra::ExtraGameData::baseHeroId(heroId).toStdString());
+        if (h == nullptr) {
+            QVariantMap m;
+            m[QStringLiteral("id")]     = heroId;
+            m[QStringLiteral("name")]   = heroId;
+            m[QStringLiteral("locked")] = false;
+            m[QStringLiteral("lord")]   = false;
+            m[QStringLiteral("desc")]   = QStringLiteral("（Mock）技能描述占位");
+            out.push_back(m);
+            return out;
+        }
+    }
+    for (const sgs::HeroSkillDef& sk : h->skills) {
+        QVariantMap m;
+        m[QStringLiteral("id")]     = QString::fromStdString(sk.id);
+        m[QStringLiteral("name")]   = QString::fromStdString(sk.name);
+        m[QStringLiteral("locked")] = sk.locked;
+        m[QStringLiteral("lord")]   = sk.lord;
+        m[QStringLiteral("desc")]   = QString::fromStdString(sk.desc);
+        m[QStringLiteral("kind")]   = sk.lord ? QStringLiteral("zhugong")
+                                              : (sk.locked ? QStringLiteral("locked")
+                                                           : QStringLiteral("triggered"));
+        out.push_back(m);
+    }
     return out;
 }
 
 QString MockGameClient::cardDesc(const QString& code) {
     if (code.isEmpty()) return QString();
+    QString ex;
+    if (sgs_extra::extra().cardDesc(code, &ex)) return ex;
     return QStringLiteral("（Mock）") + code + QStringLiteral(" 描述占位");
 }
 
@@ -986,6 +1223,12 @@ void MockGameClient::createPveSession(int seatCount, int playTimeSec, quint64 db
     }
     tick_.start();
     pushNextScriptedAsk();
+    // ★第 13 章 EXP-05：`SGS_MOCK_ASK=<type>` 需覆盖脚本首条，否则
+    //   createPveSession 用 USE_CARD(13) 把构造期钉好的未知 Ask(0x40) 冲掉，
+    //   验收就只能在“没有对局”的页面上做假证。17 的专路径见上。
+    if (qEnvironmentVariableIsSet("SGS_MOCK_ASK")
+        && qEnvironmentVariableIntValue("SGS_MOCK_ASK") != 17)
+        seedDiagAsk(qEnvironmentVariableIntValue("SGS_MOCK_ASK"));
 }
 
 // ★S-16 / C-13：mock 侧不做真实请求，直接把请求配置当作"生效值"回显，
@@ -1027,12 +1270,20 @@ QVariantList MockGameClient::heroCatalog() {
         m[QStringLiteral("pack")]  = heroPackId_;
         out.push_back(m);
     }
+    // 第 13 章 EXP-02：与 GameClient 同一聚合层，保证 Mock 下候选池与新包一致。
+    for (const QVariant& v : sgs_extra::extra().catalog()) {
+        const QVariantMap m = v.toMap();
+        if (sgs::hero_def(m.value(QStringLiteral("id")).toString().toStdString()) != nullptr)
+            continue;
+        out.push_back(m);
+    }
     return out;
 }
 
 int MockGameClient::cardCountOfPack(const QString& pack) {
     if (pack.isEmpty()) return 0;
-    return int(sgs::build_deck(std::vector<std::string>{pack.toStdString()}).size());
+    return int(sgs::build_deck(std::vector<std::string>{pack.toStdString()}).size()) +
+           sgs_extra::extra().cardCountOfPack(pack);
 }
 
 void MockGameClient::leavePveSession() {
@@ -1461,10 +1712,25 @@ void MockGameClient::seedDiagAsk(int askType) {
         prompt = QStringLiteral("guicai");
         for (int i = 0; i < qMin(3, hand.size()); ++i) pushCard(i);
         break;
-    case 17:                                 // HERO_PICK（整页 HeroPickPage 承载）
+    case 17: {                               // HERO_PICK（整页 HeroPickPage 承载）
         prompt = QStringLiteral("pick_hero"); mn = 1; mx = 1;
-        for (int i = 0; i < 5; ++i) heroes.append(QString::fromUtf8(kFakeHero[i]));
+        // ★第 13 章 EXP-02：候选池必须来自权威 heroCatalog（含数据目录新增包）。
+        //   有新增包时优先列出（保证「加包即出现在选将候选」可被取证）；
+        //   没有新增包时保持第 4/9 章截图基线（固定 5 人），不制造无谓差异。
+        QStringList ids;
+        const QVariantList cat = heroCatalog();
+        for (const QVariant& v : cat) {
+            const QVariantMap h = v.toMap();
+            if (h.value(QStringLiteral("pack")).toString() == QLatin1String("standard"))
+                continue;
+            const QString id = h.value(QStringLiteral("id")).toString();
+            if (!id.isEmpty()) ids << id;
+        }
+        if (ids.isEmpty())
+            for (int i = 0; i < 5; ++i) ids << QString::fromUtf8(kFakeHero[i]);
+        for (int i = 0; i < ids.size() && i < 5; ++i) heroes.append(ids.at(i));
         break;
+    }
     case 18:                                 // TRUSTEE_CONFIRM（托管确认）
         prompt = QStringLiteral("respond"); mn = 0; mx = 0; break;
     case 0x40:                               // MOUYI（S10 预留 → 通用面板）
@@ -1574,7 +1840,19 @@ void MockGameClient::pushNextScriptedAsk() {
     //   options 里仍保留带 hero_id/hero_name 的假选项供 Mock 预览器渲染。
     QVariantList heroes;
     if (a.ask_type == 17) {
-        for (int i = 0; i < 5; ++i) heroes.append(QString::fromUtf8(kFakeHero[i]));
+        // ★EXP-02：与 seedDiagAsk(17) 同口径——新增包优先，无新增包回落固定 5 人
+        QStringList ids;
+        const QVariantList cat = heroCatalog();
+        for (const QVariant& v : cat) {
+            const QVariantMap h = v.toMap();
+            if (h.value(QStringLiteral("pack")).toString() == QLatin1String("standard"))
+                continue;
+            const QString id = h.value(QStringLiteral("id")).toString();
+            if (!id.isEmpty()) ids << id;
+        }
+        if (ids.isEmpty())
+            for (int i = 0; i < 5; ++i) ids << QString::fromUtf8(kFakeHero[i]);
+        for (int i = 0; i < ids.size() && i < 5; ++i) heroes.append(ids.at(i));
     }
     ask[QStringLiteral("hero_candidates")] = heroes;
     currentAsk_ = ask;
@@ -1741,3 +2019,31 @@ void MockGameClient::onMockTick() {
     if (paused_ || !inGame_) return;
     pushOneFakeEvent();
 }
+
+// ---------------------------------------------------------------------------
+// ★第 13 章 EXP-09：回放 API 的 Mock 镜像（契约对等，不实现回放）
+//   Mock 是离线预览桩，没有录像文件解析器；这里只保证：
+//   ① QML 调这些方法不会 "undefined is not a function"；
+//   ② 状态明确为「不可用」（errorCode=1 → 界面显示降级提示，而不是假装成功）。
+//   验收脚本 `--dump-contract` 两端做差集，断言 GameClient ⊆ Mock。
+// ---------------------------------------------------------------------------
+bool MockGameClient::openReplay(const QString& file) {
+    Q_UNUSED(file);
+    emit replayErrorChanged();
+    return false;
+}
+
+void MockGameClient::closeReplay() {}
+void MockGameClient::replayStep(int n) { Q_UNUSED(n); }
+void MockGameClient::replaySeekFrame(int index) { Q_UNUSED(index); }
+void MockGameClient::replaySeekTurn(int turnIndex) { Q_UNUSED(turnIndex); }
+void MockGameClient::replayPlay() {}
+void MockGameClient::replayPause() {}
+void MockGameClient::replaySetSpeed(double speed) { Q_UNUSED(speed); }
+
+QString MockGameClient::exportReplayJson(const QString& path) const {
+    Q_UNUSED(path);
+    return QString();
+}
+
+QString MockGameClient::exportReplayJson() const { return QString(); }

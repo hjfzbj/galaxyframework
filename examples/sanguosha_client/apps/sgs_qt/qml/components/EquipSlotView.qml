@@ -1,6 +1,6 @@
-// qml/components/EquipSlotView.qml —— 装备栏 5 行（UI 方案书 8.4.1 / 3.2 F-27，零位图）
+// qml/components/EquipSlotView.qml —— 装备栏（UI 方案书 8.4.1 / 3.2 F-27，零位图）
 //
-// ★8.4.1 结构：5 个固定装备**行**占满整列，每行四段自绘：
+// ★8.4.1 结构：N 个装备**行**占满整列（N 由后端 equipSlots 数组长度决定），每行四段自绘：
 //     [ 槽位徽标 ][ 装备中文名（flex，超 6 字省略） ][ 花色点数 ][ 范围 N（仅武器） ]
 //   空槽也占位（虚线观感），数量变化不跳动。
 // ★首版实现是「5 个小方块横排 + 单字」，只占列顶 30% 高度、且不显示装备名，
@@ -12,23 +12,27 @@ import Sgs.Theme 1.0
 Item {
     id: root
 
-    // 每项：{ nameCn, cardType, range, suit, rank, suitName, rankName }；空槽用 null 或空对象
-    property var slots: [null, null, null, null, null]
+    // 每项：{ slotLabel, nameCn, cardType, range, suit, rank, suitName, rankName }；
+    //   空槽用 null 或空对象。★槽数 / 徽标一律来自数据（13.1「新增装备类型/槽位」），
+    //   本组件**不写死 5 槽**，有多少项渲染多少行。
+    property var slots: []
     // ★8.4.1：行间距 8dp（原默认取 gapSm=4dp，5 行只占列高 70%，底部留 30dp 空白）
     property real rowGap: SgsTheme.dp(8)
     // 兼容旧调用（StyleGallery / 旧 GamePage）：作为徽标边长上限，不再决定行高
     property real slotSize: SgsTheme.size("equipSlotH")
 
-    // 行高按 8.4.1：clamp((H - 4·gap)/5, 24, 34)。★由调用方传入，组件不读自身 height，
+    // 行高按 8.4.1：clamp((H - (N-1)·gap)/N, 24, 34)。★由调用方传入，组件不读自身 height，
     //   否则 implicitHeight ← rowH ← height ← implicitHeight 会形成绑定环。
     property real rowH: SgsTheme.size("equipSlotH")
+    // 行数由数据决定（空数组为 0 行）
+    readonly property int slotCount: root.slots ? root.slots.length : 0
+    // 徽标边长上限仍取主题尺寸，不参与行高计算
     readonly property real badge: Math.min(Math.round(rowH * 0.72),
                                           Math.max(SgsTheme.size("badgeSize"), slotSize))
 
-    readonly property var _labels: ["武", "防", "−", "+", "宝"]
-
-    implicitWidth: SgsTheme.size("equipSlotW") * 5
-    implicitHeight: rowH * 5 + rowGap * 4
+    implicitWidth: SgsTheme.size("equipSlotW")
+    implicitHeight: root.slotCount > 0
+                    ? rowH * root.slotCount + rowGap * (root.slotCount - 1) : 0
 
     Column {
         id: col
@@ -36,7 +40,7 @@ Item {
         spacing: root.rowGap
 
         Repeater {
-            model: 5
+            model: root.slotCount
 
             Item {
                 id: rowItem
@@ -47,6 +51,10 @@ Item {
                     (root.slots && index < root.slots.length) ? root.slots[index] : null
                 readonly property bool empty: !slotData || !slotData.nameCn
                 readonly property int cardType: empty ? -1 : slotData.cardType
+                // ★槽位徽标来自后端每槽下发的 slotLabel（空槽也有），组件不内置字表
+                readonly property string slotLabel:
+                    (slotData && slotData.slotLabel !== undefined)
+                    ? String(slotData.slotLabel) : ""
                 // ★8.4.1 第 ③ 段：花色用 Unicode 字符（♠♥♣♦）+ 点数，
                 //   数据侧 `suit` / `rank` 是整型枚举（G-06/D8-15 已下发）。
                 //   原实现拼的是 `suitName + rankName`，而 `rankName` 是
@@ -115,7 +123,7 @@ Item {
 
                     Text {
                         anchors.centerIn: parent
-                        text: root._labels[index]
+                        text: rowItem.slotLabel
                         color: rowItem.empty ? SgsTheme.color.textDim : SgsTheme.color.textGold
                         font.pixelSize: Math.max(SgsTheme.font.caption - 2,
                                                  Math.round(root.badge * 0.62))

@@ -163,6 +163,22 @@ QtObject {
         readonly property color overlayMask: root._color("color.overlay.mask", "transparent")
     }
 
+    // 3.8.1 势力色表：中文名 → 颜色令牌。新增势力**只在此表加一行**，
+    //   座位环 / 本方武将框等所有显示势力处统一调用 kingdomColor()，不再各自 switch。
+    readonly property var kingdomColorTable: ({
+        "魏": root.color.kingdomWei,
+        "蜀": root.color.kingdomShu,
+        "吴": root.color.kingdomWu,
+        "群": root.color.kingdomQun,
+        "晋": root.color.kingdomJin,
+        "神": root.color.kingdomShen
+    })
+    // 未登记势力统一回落灰底（「?」由调用方显示）
+    function kingdomColor(name) {
+        var c = root.kingdomColorTable[String(name)];
+        return c !== undefined ? c : root.color.disabled;
+    }
+
     // 3.8.1 叠层透明度（色与 alpha 分开存，换主题时两者可独立调）
     readonly property QtObject alpha: QtObject {
         readonly property real overlayDark: root._num("alpha.overlay.dark", 0.80)

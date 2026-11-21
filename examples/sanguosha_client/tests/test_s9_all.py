@@ -936,7 +936,7 @@ def check_login_flow(rep):
     rep.check(j >= 0 and "errorOccurred" in rblk,
               "S9-D45/★注册失败显式报错（不静默挂死）")
     k = gc.find("GameClient::loginOrRegister")
-    lblk = gc[k:k + 500] if k >= 0 else ""
+    lblk = gc[k:k + 900] if k >= 0 else ""
     rep.check(k >= 0 and "sendVersionCheck" in lblk and "autoRegister_ = true" in lblk,
               "S9-D46/★loginOrRegister 发版本校验并置 autoRegister_")
     rep.check(gc.count("void GameClient::login(") == 1,

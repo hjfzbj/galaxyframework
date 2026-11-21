@@ -177,7 +177,11 @@ void RoomFlowDriver::onGameStarted() {
             snapshotTimer_ = new QTimer(this);
             connect(snapshotTimer_, &QTimer::timeout, this, &RoomFlowDriver::onSnapshotTick);
         }
-        snapshotTimer_->start(snapshotIntervalSec_ * 1000);
+        // ★只在首次进入对局时启动：gameStateChanged 单局会发射数百次（每条事件一次），
+        //   无条件 start() 会把倒计时反复重置为满值 —— interval 永远走不完，
+        //   实测 `--snapshot-interval 1` 整局 0 次 tick、录像里 0 条 0x110A。
+        if (!snapshotTimer_->isActive())
+            snapshotTimer_->start(snapshotIntervalSec_ * 1000);
     }
 }
 void RoomFlowDriver::onSnapshotTick() {

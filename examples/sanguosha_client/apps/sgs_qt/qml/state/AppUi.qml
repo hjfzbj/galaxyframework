@@ -35,6 +35,9 @@ QtObject {
     // 4.5.3 右上功能组 / 个人中心打开的辅助页（排行 / 公告 / 设置 / 资料 / 录像）。
     // ★同样是 UI 本地态：这些页面不属于 4.3 的会话状态机，进入/退出不改连接与对局。
     property string subPage: ""
+    // ★11.3：设置页「管理服务器列表」跳 ServerSelectPage 时记下来源子页，
+    //   返回时回到设置页（否则关掉子页会直接落到大厅，用户丢失设置上下文）。
+    property string subPageReturn: ""
 
     // ★2026-11-13 新增 UI 本地态（仍是「界面此刻在显示什么」，不进协议 / GameClient）：
     //   selectedReplay —— 录像列表选中的文件路径，ReplayPage 只读显示，不解码帧（4.5.7）。
@@ -187,7 +190,10 @@ QtObject {
         root.lastResult = ({});
         root.resultWinnerSide = -1;
         root.subPage = "";
+        root.subPageReturn = "";
         root.selectedReplay = "";
+        // ★第 12 章：回放模式属于本局本地态，退出/换号必须复位（否则下一局按回放渲染）
+        root.replayMode = false;
         root.settingsTab = "connection";
         root.profileTab = "profile";
         root.pendingNickname = "";

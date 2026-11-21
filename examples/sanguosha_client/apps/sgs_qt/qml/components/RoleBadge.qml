@@ -14,16 +14,17 @@ Item {
     implicitWidth: badgeSize
     implicitHeight: badgeSize
 
-    readonly property color _bg: {
-        if (!revealed) return SgsTheme.color.roleUnknown;
-        switch (role) {
-            case 0: return SgsTheme.color.roleLord;
-            case 1: return SgsTheme.color.roleLoyal;
-            case 2: return SgsTheme.color.roleRebel;
-            case 3: return SgsTheme.color.roleRenegade;
-            default: return SgsTheme.color.roleUnknown;
-        }
-    }
+    readonly property var _roleColors: ({
+        0: SgsTheme.color.roleLord,
+        1: SgsTheme.color.roleLoyal,
+        2: SgsTheme.color.roleRebel,
+        3: SgsTheme.color.roleRenegade
+    })
+    // 未亮身份 / 未登记身份一律灰底（13.1「新增身份」：加一行表项即可，不写死四色）
+    readonly property color _bg: revealed
+                                 ? (_roleColors[role] !== undefined
+                                    ? _roleColors[role] : SgsTheme.color.roleUnknown)
+                                 : SgsTheme.color.roleUnknown
 
     // ★身份底色深浅差异很大（亮金 / 亮绿 / 朱红 / 蓝紫 / 灰），单用浅色字会在
     //   主忠两种亮底上糊掉。按底色亮度选字色：亮底用墨色、暗底用宣纸白。

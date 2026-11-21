@@ -328,11 +328,11 @@ Item {
                             }
                             EquipSlotView {
                                 slots: [
-                                    { nameCn: "青龙偃月刀", cardType: 3, range: 3 },
-                                    { nameCn: "八卦阵", cardType: 4 },
-                                    { nameCn: "赤兔", cardType: 5 },
-                                    null,
-                                    null
+                                    { slotLabel: "武", nameCn: "青龙偃月刀", cardType: 3, range: 3 },
+                                    { slotLabel: "防", nameCn: "八卦阵", cardType: 4 },
+                                    { slotLabel: "−", nameCn: "赤兔", cardType: 5 },
+                                    { slotLabel: "+" },
+                                    { slotLabel: "宝" }
                                 ]
                             }
                         }

@@ -920,7 +920,7 @@ int main(int argc, char* argv[]) {
         {"auto-register", "register the account if login fails"},
         {"register", "register a new account directly (skip first login)"},
         {"transport", "tcp|ws", "transport", "tcp"},
-        {"mode", "identity_normal|identity_pve", "mode", "identity_pve"},
+        {"mode", "mode_id (e.g. identity_normal|identity_pve|<new_mode>)", "mode", "identity_pve"},
         {"room-role", "host|guest", "role", "host"},
         {"room-id", "join room id", "id", "0"},
         {"room-label", "room label (default ci;mode=<mode>)", "label"},

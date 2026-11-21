@@ -58,6 +58,15 @@ Item {
         return AskAnswer.buildAnswer(root.ask, root.sel, root.handSel, root.handModel);
     }
 
+    // 第 13 章 EXP-05：诊断开关 `--ask-auto-submit` 通过 objectName 找到本层后调用。
+    //   走与玩家点「确定」**完全相同**的路径（canConfirm → answerPayload → answerAsk），
+    //   不绕过数量校验；调用方需先用 toggleIndex/toggleCard 选好选项。
+    function submit() {
+        if (!root.active || root.timedOut) return;
+        if (!root.canConfirm) return;
+        gameClient.answerAsk(root.answerPayload());
+    }
+
     // 9.3 第 1 条：合法目标集合（服务端 options 优先，其次 C++ queryLegalTargets 结果）。
     //   座位环点击由 GamePage 调本函数判定「是否把它当目标选中」。
     function targetCandidates(legalFallback) {

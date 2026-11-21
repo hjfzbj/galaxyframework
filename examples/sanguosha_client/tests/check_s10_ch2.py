@@ -160,9 +160,10 @@ def main():
             "onAsk 读 field9 timeout_ms / field4 actor_seat",
             "onAsk 未读 timeout_ms 或 actor")
     r.check("V2-3b/G-05+G-06",
-            'equipSlotRows.push_back(cm)' in rp and 'si < 5' in rp and
-            '"judgeArea"' in rp and '"equipSlots"' in rp,
-            "equipSlots 恒长 5 且 judgeArea 已进座位行",
+            'equipSlotRows.push_back(cm)' in rp
+            and 'sizeof(ps.equip_slots)' in rp and 'si < kSlotCount' in rp
+            and '"judgeArea"' in rp and '"equipSlots"' in rp,
+            "equipSlots 行数由核心数组长度推导且 judgeArea 已进座位行",
             "equipSlots / judgeArea 契约缺失")
 
     # ---- V2-4 / V2-6：座位刷新顺序与 fp 零影响 ----
@@ -323,13 +324,19 @@ def main():
     #     双端同契约：GameClient 与 MockGameClient 各有一份只读实现）。
     #   2026-11-16 契约扩项① AOE 卡名 → Q_INVOKABLE 48→49（cardName(raw)，
     #     双端同签名；Mock 恒返回空串，走与正式环境完全相同的「查不到 → 回落」分支）。
-    counts_ok = (len(gp) == 35 and len(gs) == 59 and len(gi) == 49 and
-                 len(mp) == 35 and
-                 len(ms) - len(MOCK_ONLY_SIGNALS) == 59 and
-                 len(mi) - len(MOCK_ONLY_INVOKABLE) == 49)
+    #   第 12 章录像回放 → 属性 35→47（replay* 12 项）、信号 59→63
+    #     （replayStateChanged / replayFrameChanged / replayPlaybackChanged /
+    #      replayErrorChanged）、Q_INVOKABLE 49→58（openReplay / closeReplay /
+    #     replayStep / replaySeekFrame / replaySeekTurn / replayPlay / replayPause /
+    #     replaySetSpeed / exportReplayJson×2）。
+    #     Mock 为同签名「不可用」镜像（errorCode=1），保证 GameClient ⊆ MockGameClient。
+    counts_ok = (len(gp) == 47 and len(gs) == 63 and len(gi) == 58 and
+                 len(mp) == 47 and
+                 len(ms) - len(MOCK_ONLY_SIGNALS) == 63 and
+                 len(mi) - len(MOCK_ONLY_INVOKABLE) == 58)
     r.check("V2-17a/契约一致性",
             contract_ok and counts_ok,
-            "GameClient 契约 属性35/信号59/Q_INVOKABLE49（C-16 改密 + ch5 versionOk + ch6 roomTimer + ch7 C-13 + S10 selfProfileLoaded + recordDir + 契约扩项① cardName 已含），"
+            "GameClient 契约 属性47/信号63/Q_INVOKABLE58（C-16 改密 + ch5 versionOk + ch6 roomTimer + ch7 C-13 + S10 selfProfileLoaded + recordDir + 契约扩项① cardName + 第 12 章 replay* 已含），"
             "Mock 为其超集（专有白名单 3 方法+3 信号）；实测 属性(%d)、信号(%d)、Q_INVOKABLE(%d)"
             % (len(gp), len(gs), len(gi)),
             "差异 属性+实:%s/仅Mock:%s 方法+实:%s/仅Mock:%s 信号+实:%s/仅Mock:%s" %
