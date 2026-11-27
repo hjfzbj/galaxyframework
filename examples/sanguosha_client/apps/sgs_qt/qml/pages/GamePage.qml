@@ -65,7 +65,30 @@ Item {
 
     // ======================= 数据 =======================
     readonly property var self: gameClient.selfSeatInfo
+    // ★2026-11-22：本人身份（sgs::RoleId）。开局 GameStartPush 后才有效；
+    //   身份提示由「开局金框文字」承担，不再只靠座位卡上的小徽章。
+    readonly property int myRoleId: (root.self && root.self.role !== undefined
+                                     && Number(root.self.role) !== 255)
+                                    ? Number(root.self.role) : -1
     readonly property var ask: gameClient.currentAsk
+    // ★2026-11-22 主动技「由玩家点按钮才发动」：
+    //   引擎在出牌阶段会先发一个 YES_NO（prompt = 技能 id）询问是否发动主动技。
+    //   官方交互不是自动弹模态框，而是**技能按钮高亮 → 玩家点技能才进入选牌/选目标**。
+    //   因此这里识别「prompt 命本人主动技 id」的 Ask，暂缓弹窗，交给技能胶囊 + 提示条。
+    readonly property string activeSkillAskId: {
+        if (!root.hasAsk || Number(root.ask.type) !== 0) return "";
+        var p = String(root.ask.prompt ? root.ask.prompt : "");
+        if (p.length === 0) return "";
+        var ms = root.mySkills || [];
+        for (var i = 0; i < ms.length; ++i) {
+            if (String(ms[i].id) === p && String(ms[i].kind) === "active") return p;
+        }
+        return "";
+    }
+    readonly property bool skillAskDeferred: root.activeSkillAskId.length > 0
+    // 主动技提示条的按钮可用性：仅在「确有待答的主动技询问」且未超时时可点
+    readonly property bool skillAskAnswerable:
+        root.skillAskDeferred && root.hasAsk && !root.askTimedOut
     // ★加 !! 的原因：currentAsk 为"无效 QVariant"时 QML 侧拿到的是 undefined，
     //   `undefined && x` 的结果仍是 undefined，直接绑给 bool 会告警
     //   "Unable to assign [undefined] to bool"。!! 把它收敛成 false。
@@ -102,7 +125,10 @@ Item {
     }
     readonly property string marqueeText: {
         var a = gameClient.announcements;
-        if (!a || a.length === 0) return "暂无公告 · 移入可暂停滚动";
+        // ★2026-11-22：无公告时不再伪造「暂无公告 · 移入可暂停滚动」占位文案。
+        //   旧文案既不符事实（没有公告），也永远不会滚动，是"横幅一点不动"的直接观感来源。
+        //   行业标准：无公告就不出现横幅（区域留空）。
+        if (!a || a.length === 0) return "";
         var s = "";
         for (var i = 0; i < a.length; ++i) {
             s += "〈" + String(a[i].title ? a[i].title : "公告") + "〉｜"
@@ -199,6 +225,11 @@ Item {
         // ★9.4 / G-03：服务端 Ask 超时（0x1110）→ 面板禁用 + 「已超时，系统代答」。
         //   本地 200ms 单调钟只是同源兜底；权威来自这条信号。
         function onAskTimedOut(askSeq) { root.askTimedOut = true; }
+        // ★2026-11-24 全员选将完成（GameStart 事件）：选将浮层收口后才提示身份
+        //   （与 Component.onCompleted / onMyRoleIdChanged 的门控同口径）。
+        function onHeroPickDoneChanged() {
+            if (gameClient.heroPickDone && root.myRoleId >= 0) identityHint.show();
+        }
     }
 
     // ======================= 第 10 章：表现层上下文（fxHost） =======================
@@ -329,6 +360,7 @@ Item {
             root.stageSourceSeat = Number(sourceSeat);
             root.stageTargetSeat = Number(targetSeat);
             root.stageCardName = String(cardName === undefined || cardName === null ? "" : cardName);
+            root.stageSourcePoint = root.stageEnterPoint(Number(sourceSeat));
         }
         function onSkillFired(seat, skillId) {
             var sid = String(skillId === undefined || skillId === null ? "" : skillId);
@@ -401,7 +433,15 @@ Item {
         //   弹出二次确认框；延后一帧等 DialogLayer 就绪，不触发 onOk、不发协议。
         if (typeof startupExitConfirm !== "undefined" && startupExitConfirm)
             Qt.callLater(function() { root.confirmExit(); });
+        // ★2026-11-24 官方流程：GameStartPush 提前到选将开始前，身份此时已随快照下发，
+        //   但**身份提示必须等选将结束（heroPickDone）**再弹，否则玩家在选将前就看到
+        //   「您当前的身份是反贼」，与官方流程（选将对话框内提示身份）重复且顺序错误。
+        if (root.myRoleId >= 0 && gameClient.heroPickDone) identityHint.show();
     }
+    // ★2026-11-22 开局身份文字提示：身份由 GameStartPush 下发（MY_ROLE），
+    //   到达后弹一次「您当前的身份是反贼」。必须挂在 root 作用域——
+    //   写进中心区子项会被当成子项的不存在属性（实测 QML 告警）。
+    onMyRoleIdChanged: if (root.myRoleId >= 0 && gameClient.heroPickDone) identityHint.show()
 
     // 8.2.1 / 8.10 / 8.11.2 展示数据：距离、攻击范围、合法目标、技能名一律来自 C++ Query，
     // QML 只做「映射成 Map<seat, value>」的搬运，不做任何规则判断（1.3 约束①）。
@@ -463,6 +503,8 @@ Item {
     property string stageCardName: ""
     property int stageSourceSeat: -1
     property int stageTargetSeat: -1
+    // 10.3.5 ENTER 飞行起点（StageScene 坐标）；来源未知时为 (-1,-1)
+    property point stageSourcePoint: Qt.point(-1, -1)
 
     // 8.11.5 濒死与求桃：EVT_DYING(8) 点灯 → EVT_DEATH(9) / EVT_RECOVER(7) / 回合切换收灯。
     // ★只做呈现：濒死座位、当前被询问者都来自服务端事件与 askState，QML 不推断求桃顺序
@@ -624,59 +666,17 @@ Item {
             color: SgsTheme.color.goldDim
         }
 
-        // ---- 公告滚动横幅（左，弹性占宽，右界 0.62·W）----
-        Item {
-            id: marqueeClip
+        // ---- 公告横幅（左，弹性占宽，右界 0.62·W）----
+        // ★2026-11-22：与首页共用 SgsMarqueeBar —— 滚动 repeatCount 次后自动收起，
+        //   不再无限循环；收起后此区域留空（等同没有公告栏）。
+        SgsMarqueeBar {
             x: SgsTheme.size("gapLg")
             y: SgsTheme.size("gapLg") / 2
             width: Math.max(0, root.width * 0.62 - SgsTheme.size("gapLg"))
             height: root.menuH - SgsTheme.size("gapLg")
-            clip: true
-
-            // ★为什么拆成两个 Text：滚动需要 `NumberAnimation on x`，而 `x` 一旦同时
-            //   被绑定赋值就会形成绑定循环/告警。短文本（不滚动）与滚动文本互斥可见，
-            //   各自只用一个来源给 x，零循环、零告警。
-            Text {
-                id: marqueeStatic
-                anchors.verticalCenter: parent.verticalCenter
-                x: 0
-                visible: !marqueeScroll.scrollable
-                text: root.marqueeText
-                color: SgsTheme.color.textMain
-                font.pixelSize: SgsTheme.font.body
-                elide: Text.ElideRight
-                width: marqueeClip.width
-            }
-
-            Text {
-                id: marqueeScroll
-                anchors.verticalCenter: parent.verticalCenter
-                visible: marqueeScroll.scrollable
-                text: root.marqueeText
-                color: SgsTheme.color.textMain
-                font.pixelSize: SgsTheme.font.body
-
-                // reduceMotion 或短文本时静止（4.5.5：只影响动效，不改几何）
-                readonly property bool scrollable: !SgsTheme.reduceMotion
-                                                   && implicitWidth > marqueeClip.width
-
-                NumberAnimation on x {
-                    running: marqueeScroll.scrollable && !marqueeHover.containsMouse
-                    loops: Animation.Infinite
-                    from: marqueeClip.width
-                    to: -marqueeScroll.implicitWidth
-                    duration: Math.max(4000,
-                                       Math.round((marqueeClip.width + marqueeScroll.implicitWidth)
-                                                  / Math.max(1, SgsTheme.anim.marqueeSpeed) * 1000))
-                }
-            }
-
-            MouseArea {
-                id: marqueeHover
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: AppUi.openSubPage("pages/AnnouncePage.qml")
-            }
+            flat: true
+            text: root.marqueeText
+            onClicked: AppUi.openSubPage("pages/AnnouncePage.qml")
         }
 
         // ---- 右按钮组：设置 / 皮肤 / 返回（★#190 菜单栏纯图标 + hover 文字提示）----
@@ -687,14 +687,14 @@ Item {
             spacing: SgsTheme.size("gapMd")
 
             GiltIconButton {
-                size: Math.max(20, menuBar.height - SgsTheme.size("gapXs") * 2)
+                size: SgsTheme.size("iconBtn")
                 iconId: "settings"
                 text: "设置"
                 // 不中断对局（4.5.5 MenuBar 表）
                 onClicked: AppUi.openSubPage("pages/SettingsPage.qml")
             }
             GiltIconButton {
-                size: Math.max(20, menuBar.height - SgsTheme.size("gapXs") * 2)
+                size: SgsTheme.size("iconBtn")
                 iconId: "skin"
                 text: "皮肤"
                 onClicked: {
@@ -703,7 +703,7 @@ Item {
                 }
             }
             GiltIconButton {
-                size: Math.max(20, menuBar.height - SgsTheme.size("gapXs") * 2)
+                size: SgsTheme.size("iconBtn")
                 iconId: "back"
                 text: "退出对局"
                 onClicked: root.confirmExit()
@@ -781,6 +781,44 @@ Item {
             reduceMotion: SgsTheme.reduceMotion
         }
 
+        // ---- 4.5.8 / 2026-11-22 开局身份文字提示 ----
+        // 用户实测：身份原先只体现为座位卡上的小徽章，且选将卡上的「主公候选」角标
+        // 容易让人误读为「我的身份」。现在身份以**文字**明确提示一次：
+        //   「您当前的身份是反贼 / 主公 / 忠臣 / 内奸」，3.6s 后淡出，不遮挡操作。
+        Rectangle {
+            id: identityHint
+            objectName: "sgs.identityHint"
+            visible: opacity > 0.01
+            opacity: 0
+            z: 40
+            // 中央表演区顶边（几何由 SeatRing 求解，经 fxHost 只读搬运）
+            x: fxHost.stageTopCenter().x - width / 2
+            y: fxHost.stageTopCenter().y + SgsTheme.dp(6)
+            width: identityLabel.implicitWidth + SgsTheme.size("gapXl") * 2
+            height: SgsTheme.font.body * 2.4
+            radius: SgsTheme.radius.pill
+            color: SgsTheme.color.bgPanel
+            border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
+            border.color: SgsTheme.color.goldBright
+
+            Text {
+                id: identityLabel
+                anchors.centerIn: parent
+                text: "您当前的身份是" + SgsIcons.roleName(root.myRoleId)
+                color: SgsTheme.color.textGold
+                font.pixelSize: SgsTheme.font.body
+                font.bold: true
+            }
+
+            SequentialAnimation {
+                id: identityAnim
+                NumberAnimation { target: identityHint; property: "opacity"; from: 0; to: 1; duration: 180 }
+                PauseAnimation { duration: 3600 }
+                NumberAnimation { target: identityHint; property: "opacity"; from: 1; to: 0; duration: 420 }
+            }
+
+            function show() { identityAnim.restart(); }
+        }
         // ---- 六段阶段进度条（中央区底部）----
         PhaseIndicator {
             id: phaseStrip
@@ -879,6 +917,7 @@ Item {
                     sourceSeat: root.stageSourceSeat
                     targetSeat: root.stageTargetSeat
                     cardName: root.stageCardName
+                    sourcePoint: root.stageSourcePoint
                     reduceMotion: SgsTheme.reduceMotion
                 }
 
@@ -967,19 +1006,76 @@ Item {
             id: askOverlay
             anchors.fill: parent
             z: 30
-            // 选将 Ask(type=17) 的宿主是 HeroPickPage，绝不在对局页重复弹出
+            // 选将 Ask(type=17) 由本页 heroPickLayer 的选将对话框承载（2026-11-24 官方流程）
             // ★8.7 / 9.4：超时后**面板仍要显示**，由 timedOut 入参把它整体置灰并写
             //   「已超时，系统代答」。原实现超时时把 ask 置空 → 面板直接消失，
             //   AskPanelBase 里那句文案永远执行不到（判据 V9-7b 是子串假绿）。
             //   ★交互安全：所有面板的 MouseArea / 按钮都 `enabled: !timedOut`，
             //   submitNow() 也再守一道，故"看得见但点不动"。
-            ask: (root.hasAsk && !AskAnswer.pageHosted(Number(root.ask.type)))
+            ask: (root.hasAsk && !root.skillAskDeferred
+                  && !AskAnswer.pageHosted(Number(root.ask.type)))
                  ? root.ask : ({})
             // ★9.3：选牌一律走 chosen_cards —— 牌源就是手牌模型，选中下标由 HandArea 维护
             handModel: gameClient.handCards
             handSel: root.selCards
             timedOut: root.askTimedOut
             answered: root.askAnswered
+        }
+
+        // ---- 主动技「是否发动」提示条（2026-11-22）----
+        // 官方交互：出牌阶段的主动技不是一个自动弹出的模态框，而是技能按钮高亮，
+        // 玩家点技能按钮才进入选牌/选目标。这里用一个**非模态**浮条承载同一次 YES_NO，
+        // 提供「发动 / 跳过」与倒计时；不遮挡手牌，不中断玩家思考。
+        Rectangle {
+            id: skillAskBar
+            objectName: "sgs.skillAskBar"
+            visible: root.skillAskDeferred
+            z: 29
+            // ★本浮条挂在 ringArea（中央区）内，坐标必须用**父项**坐标；
+            //   旧写法混用 root.row2Y（根坐标）导致浮条跑到顶部压住座位卡。
+            //   贴中央区底边 = 手牌区正上方，不遮挡座位与手牌。
+            x: (parent.width - width) / 2
+            y: parent.height - height - SgsTheme.dp(10)
+            width: skillAskRow.width + SgsTheme.size("gapLg") * 2
+            height: SgsTheme.dp(46)
+            radius: SgsTheme.radius.pill
+            color: SgsTheme.color.bgPanel
+            border.width: Math.max(1, Math.round(SgsTheme.size("borderThick")))
+            border.color: SgsTheme.color.goldBright
+
+            Row {
+                id: skillAskRow
+                anchors.centerIn: parent
+                spacing: SgsTheme.size("gapMd")
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.askTimedOut
+                          ? ("技能【" + root.skillNameOf(root.activeSkillAskId) + "】已超时，系统代答")
+                          : ("可发动技能【" + root.skillNameOf(root.activeSkillAskId) + "】"
+                             + (root.askRemaining > 0
+                                ? "（" + Math.ceil(root.askRemaining / 1000) + " 秒）" : ""))
+                    color: root.askTimedOut ? SgsTheme.color.textDanger : SgsTheme.color.textGold
+                    font.pixelSize: SgsTheme.font.caption
+                }
+                GiltButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "发动"
+                    pixelSize: SgsTheme.font.caption
+                    horizontalPadding: SgsTheme.size("gapMd")
+                    enabled: root.skillAskAnswerable
+                    onClicked: root.answerActiveSkill(true)
+                }
+                GiltButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "跳过"
+                    primary: false
+                    pixelSize: SgsTheme.font.caption
+                    horizontalPadding: SgsTheme.size("gapMd")
+                    enabled: root.skillAskAnswerable
+                    onClicked: root.answerActiveSkill(false)
+                }
+            }
         }
     }
 
@@ -1388,7 +1484,9 @@ Item {
                 id: promptStrip
                 // ★4.5.5：非本人回合/无 Ask 时 PromptStrip **不创建任何控件**，
                 //   PlayStrip 用满 H_in（不是"隐藏"、不是"禁用"）。
-                active: root.showPrompt
+                // ★2026-11-22：主动技的 YES_NO 由非模态浮条承载，此时也不再创建
+                //   PromptStrip（否则底部同时出现「确定/取消」，仍是自动弹框观感）。
+                active: root.showPrompt && !root.skillAskDeferred
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -1508,10 +1606,13 @@ Item {
                                                                       : SgsTheme.color.bgPanel)
                                 opacity: skillChip.usedOnce ? 0.55 : 1.0
                                 border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
-                                border.color: skillChip.usedOnce ? SgsTheme.color.disabled
-                                              : (skillChip.skind === "locked" ? SgsTheme.color.goldBright
-                                                 : (skillChip.isLordSkill ? SgsTheme.color.gold
-                                                                          : SgsTheme.color.goldDim))
+                                // ★2026-11-22：主动技待发动时，对应技能胶囊高亮金框（由玩家点击才执行）
+                                border.color: root.activeSkillAskId === skillChip.sid
+                                              ? SgsTheme.color.goldBright
+                                              : (skillChip.usedOnce ? SgsTheme.color.disabled
+                                                 : (skillChip.skind === "locked" ? SgsTheme.color.goldBright
+                                                    : (skillChip.isLordSkill ? SgsTheme.color.gold
+                                                                             : SgsTheme.color.goldDim)))
 
                                 readonly property string sid: String(skillRail.skillModel[index].id)
                                 readonly property string skind: String(skillRail.skillModel[index].kind
@@ -1620,6 +1721,7 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.onSkillChipClicked(skillChip.sid)
                                     onEntered: {
                                         root.skillTipAnchor = skillChip;
                                         root.skillTipTitle =
@@ -2017,6 +2119,22 @@ Item {
         return Qt.point(p.x, p.y);
     }
 
+    // 10.3.5 ENTER 起点：来源座位中心（本人取武将框中心）从 SeatRing 口
+    //   换算到 StageScene 坐标。只做几何换算，不读任何对局状态。
+    function stageEnterPoint(seat) {
+        if (!root.uiReady || Number(seat) < 0) return Qt.point(-1, -1);
+        var p;
+        if (Number(seat) === Number(gameClient.mySeat)) {
+            p = myHeroFrame.mapToItem(seatRing, myHeroFrame.width / 2,
+                                      myHeroFrame.height / 2);
+        } else {
+            p = seatRing.centerOf(Number(seat));
+        }
+        if (!p || p.x < 0 || p.y < 0) return Qt.point(-1, -1);
+        var s = stageScene.mapFromItem(seatRing, p.x, p.y);
+        return Qt.point(s.x, s.y);
+    }
+
     // 草稿态：选牌后向全部合法目标分叉画朱砂虚线（10.3.4 A）
     // ★8.11.5 额外一条：濒死期间当「当前被询问者」存在时，从他到濒死座位画纯金求桃线
     //   （variant="tao"，端点桃形）。被询问者只认 askState.deciderSeat —— 服务端不下发
@@ -2208,6 +2326,27 @@ Item {
         gameClient.answerAsk(askOverlay.answerPayload());
     }
 
+    // ★2026-11-22 主动技：玩家点击技能胶囊 / 提示条「发动」才回答 YES_NO(是)；
+    //   「跳过」回答 NO。未点击则等服务端超时代答，不再自动弹模态框。
+    function onSkillChipClicked(skillId) {
+        if (root.skillAskDeferred && String(skillId) === root.activeSkillAskId) {
+            root.answerActiveSkill(true);
+        }
+    }
+
+    function answerActiveSkill(yes) {
+        if (!root.skillAskDeferred || root.askTimedOut) return;
+        gameClient.answerAsk({ indices: yes ? [0] : [] });
+    }
+
+    function skillNameOf(id) {
+        var ms = root.mySkills || [];
+        for (var i = 0; i < ms.length; ++i) {
+            if (String(ms[i].id) === String(id)) return String(ms[i].name);
+        }
+        return String(id);
+    }
+
     // ★8.8.2「取消」的语义：**只清空本地选择（牌 / 目标 / 选项），不发送应答**，
     //   面板留在原地等玩家重选，由服务端计时/超时收口。
     //   原实现直接 `answerAsk({indices: []})` —— 等于替玩家提交「不选/否」，
@@ -2335,6 +2474,72 @@ Item {
         } else {
             AppUi.resetLocalState();
             gameClient.leaveRoom();
+        }
+    }
+
+    // ======================= 2026-11-24 官方选将流程：对局页内浮层 =======================
+    // ★匹配完成 → GameStartPush 先到（inGame=true，座位与主公身份已亮出）→ 选将 Ask(17)
+    //   直接压在对局桌面上；route.js 已改为 inGame 优先于 heroPicking，不再单独切页面。
+    // ★三个态（缺一不可）：
+    //   ① 本人有选将 Ask → 选将对话框（HeroPickDialog，非主公双列 / 主公单列）；
+    //   ② 无本人 Ask 但选将未完成 → 等待浮层（等主公 / 等其余玩家）；
+    //   ③ GameStart 事件（heroPickDone）→ 两个浮层一起收口，正式开战。
+    readonly property bool heroPickAskOpen: root.hasAsk && Number(root.ask.type) === 17
+    readonly property bool heroPickWaiting: gameClient.inGame && !gameClient.heroPickDone
+                                            && !root.heroPickAskOpen
+
+    Item {
+        id: heroPickLayer
+        objectName: "sgs.heroPickLayer"
+        anchors.fill: parent
+        z: 45
+        visible: root.heroPickAskOpen || root.heroPickWaiting
+
+        // ★2026-11-25：**不再压暗桌面**。选将对话框直接浮在真实对局桌面上，
+        //   背景必须是可见的对局页面（官方 UI 同口径），而不是一块黑底；
+        //   等待态也不遮桌面，座位与主公身份全程可见。
+        HeroPickDialog {
+            id: heroPickDialog
+            visible: root.heroPickAskOpen
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width - SgsTheme.size("gapLg") * 2)
+            height: Math.min(implicitHeight, parent.height - SgsTheme.size("gapLg") * 2)
+            ask: root.ask
+            reduceMotion: SgsTheme.reduceMotion
+        }
+
+        // 等待浮层：不遮挡桌面，只给一条明确状态（选将完成后自动消失）
+        GiltFrame {
+            id: heroPickWaitFrame
+            visible: root.heroPickWaiting
+            anchors.centerIn: parent
+            width: SgsTheme.dp(440)
+            height: SgsTheme.dp(150)
+            clipContent: true
+
+            Column {
+                anchors.centerIn: parent
+                spacing: SgsTheme.size("gapMd")
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: {
+                        var si = gameClient.selfSeatInfo || ({});
+                        var lord = si && si.role !== undefined && Number(si.role) === 0;
+                        if (!lord && !AppUi.heroPickSubmitted) return "主公正在选将…";
+                        return "等待其他玩家选将…";
+                    }
+                    color: SgsTheme.color.goldBright
+                    font.pixelSize: SgsTheme.font.title
+                    font.bold: true
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "座位与身份已就绪，全员选将完成后自动开战"
+                    color: SgsTheme.color.textDim
+                    font.pixelSize: SgsTheme.font.caption
+                }
+            }
         }
     }
 }

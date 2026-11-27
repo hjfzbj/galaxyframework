@@ -26,23 +26,30 @@ Item {
         return String(root.candidates[i] !== undefined ? root.candidates[i] : "");
     }
 
-    ListView {
+    // ★2026-11-22：候选卡改为**居中 Row**（选将候选恒为 3–5 张，无需滚动），
+    //   卡片宽度按高度取 0.68 的牌面比例，不再被固定 heroW 挤成窄条。
+    Row {
         id: cards
-        anchors.fill: parent
-        orientation: ListView.Horizontal
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.verticalCenter: parent.verticalCenter
+        height: root.height
         spacing: SgsTheme.size("gapMd")
-        clip: true
-        model: root.candidates
 
-        delegate: GiltFrame {
-            id: heroCard
-            readonly property string hid: String(modelData)
-            readonly property var info: gameClient.heroInfo(hid)
-            readonly property var skills: gameClient.heroSkills(hid)
-            readonly property bool isLordCand: info && info.lord === true
-            readonly property real cardW: SgsTheme.size("heroW") * (root.width > 900 ? 1.15 : 1.0)
-            width: cardW
-            height: cards.height
+        Repeater {
+            model: root.candidates
+
+            delegate: GiltFrame {
+                id: heroCard
+                readonly property string hid: String(modelData)
+                readonly property var info: gameClient.heroInfo(hid)
+                readonly property var skills: gameClient.heroSkills(hid)
+                readonly property real cardW: Math.max(
+                    SgsTheme.size("heroW"),
+                    Math.min(root.height * 0.68, SgsTheme.dp(210),
+                             (root.width - SgsTheme.size("gapMd") * Math.max(0, root.candidates.length - 1)
+                              - SgsTheme.size("gapLg") * 2) / Math.max(1, root.candidates.length)))
+                width: cardW
+                height: root.height
             // 选中：金框 + 上浮 8dp（4.5.8 交互）
             y: root.selected === index ? -SgsTheme.dp(8) : 0
             Behavior on y { NumberAnimation { duration: 120 } }
@@ -60,7 +67,7 @@ Item {
                 // 武将图 / 缺图占位（3.5：浅底 + 暗黑人形，零位图依赖）
                 Item {
                     width: parent.width
-                    height: parent.height * 0.46
+                    height: parent.height * 0.36
 
                     Image {
                         anchors.fill: parent
@@ -73,25 +80,6 @@ Item {
                         heroName: ""
                         kingdom: -1
                         // provider 缺图返回 1×1 全透明 → 本层透出（3.4 兜底）
-                    }
-
-                    // 主公候选「主公」金徽（heroInfo.lord，UI 不自行筛主公将）
-                    Rectangle {
-                        visible: heroCard.isLordCand
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.margins: SgsTheme.size("gapXs")
-                        width: SgsTheme.font.caption * 2.6
-                        height: SgsTheme.font.caption * 1.6
-                        radius: SgsTheme.radius.pill
-                        color: SgsTheme.color.goldBright
-                        Text {
-                            anchors.centerIn: parent
-                            text: "主公"
-                            color: SgsTheme.color.inkMain
-                            font.pixelSize: SgsTheme.font.caption
-                            font.bold: true
-                        }
                     }
                 }
 
@@ -159,7 +147,12 @@ Item {
                 // 技能列表（中文 desc 摘要前 40 字；hover 展开全文）
                 Text {
                     width: parent.width
-                    height: parent.height * 0.30
+                    // ★2026-11-22：技能区吃掉「图片 + 标题」之外的**全部剩余高度**，
+                    //   不再固定 30% 把第二行正文拦腰裁断。
+                    height: Math.max(SgsTheme.font.caption * 2.4,
+                                     parent.height - parent.height * 0.36 - heroTitle.height
+                                     - SgsTheme.size("gapXs") * 2)
+                    clip: true
                     wrapMode: Text.WordWrap
                     elide: Text.ElideRight
                     text: {
@@ -191,6 +184,7 @@ Item {
                 onDoubleClicked: root.activated(index)
                 onContainsMouseChanged:
                     root.hoverHeroId = containsMouse ? heroCard.hid : "";
+            }
             }
         }
     }

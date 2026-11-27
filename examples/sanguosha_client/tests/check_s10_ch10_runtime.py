@@ -34,9 +34,14 @@ DEFAULT_SHOTS = os.path.normpath(os.path.join(CLIENT, "..", "build-mock", "ch10_
 
 # 10.1 表：21 类事件码
 EVT_CODES = list(range(1, 22))
-# 与第 2…9 章同口径：这些是环境噪声，不算缺陷
+# 与第 2…11 章同口径：这些是环境噪声，不算缺陷。
+# ★后四条来自 11.4「渲染后端自动降级」的启动探测：本机无 EGL/opengl32sw，
+#   QOpenGLContext 探测失败是**预期路径**（main.cpp 已注释说明），随后自动回退
+#   `shot.api=software`。它们既不是 QML 警告也不是本章缺陷，故与第 11 章同白名单。
 BENIGN_WARNINGS = ("QStandardPaths:", "setGeometry: Unable to set geometry",
-                   "This plugin does not support", "libpng warning")
+                   "This plugin does not support", "libpng warning",
+                   "Failed to load libEGL", "Failed to load and resolve libEGL",
+                   "Failed to load opengl32sw", "Failed to load and resolve WGL/OpenGL")
 BAD_RE = re.compile(r"(TypeError|ReferenceError|Cannot assign|is not defined|"
                     r"Unable to assign|is not a function)")
 
@@ -172,10 +177,14 @@ def main():
     r.check("C10-R1c/本轮零 QML 警告", not qt_warnings(out), qt_warnings(out)[:3])
     r.check("C10-R1d/本轮零 JS 异常（TypeError / ReferenceError / is not defined 等）",
             not js_errors(out), js_errors(out)[:3])
-    r.check("C10-R1e/画面出图正常（shot.ok=1 且文件非空）",
-            rc == 0 and "shot.ok=1" in out and os.path.getsize(shot_all) > 20000,
-            "rc=%d size=%d" % (rc, os.path.getsize(shot_all)
-                               if os.path.isfile(shot_all) else 0))
+    r.check("C10-R1e/画面出图正常（shot.ok=1 + shot.api 已报告 + 文件非空）",
+            rc == 0 and "shot.ok=1" in out and "shot.api=" in out
+            and os.path.getsize(shot_all) > 20000,
+            "rc=%d size=%d api=%s" % (rc, os.path.getsize(shot_all)
+                                      if os.path.isfile(shot_all) else 0,
+                                      ([l for l in out.splitlines()
+                                        if l.startswith("qtlog.debug=shot.api=")
+                                        or l.startswith("shot.api=")][:1] or ["?"])[0]))
 
     # ---------------------------------------------------------------- 战报
     print("\n[C10-R2 战报（10.2 方案 B）：本地生成的每一行都来自 i18n.battleLine]")

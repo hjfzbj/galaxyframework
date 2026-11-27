@@ -290,7 +290,7 @@ def main():
     r.check("EXP-09b/Q_INVOKABLE 全覆盖", not (gi - mi), str(sorted(gi - mi)))
     r.check("EXP-09c/信号全覆盖", not (gs - ms), str(sorted(gs - ms)))
     r.check("EXP-09d/计数门禁（防双端同批删除造成假绿）",
-            len(gp) == 47 and len(gi) == 58 and len(gs) == 63,
+            len(gp) == 52 and len(gi) == 58 and len(gs) == 65,
             "属性%d/方法%d/信号%d" % (len(gp), len(gi), len(gs)))
     r.check("EXP-09e/第 12 章回放在 Mock 中为同签名「不可用」镜像",
             all(k in mi for k in ("openReplay", "closeReplay", "replayStep",
@@ -378,7 +378,8 @@ def main():
 
     # ------------------------------------------------------------------
     r.section("13.5 / 文档同步")
-    r.check("DOC-01/版本 v3.27（第 14 章起同步）", "| 版本 | **v3.27** |" in doc)
+    # ★2026-11-25：方案书版本已升至 v3.34（匹配动画可见化 + 选将不压暗桌面 + AI 节奏 1–3s）。
+    r.check("DOC-01/版本 v3.34（第 14 章起同步）", "| 版本 | **v3.34**" in doc)
     r.check("DOC-02/13.4 含 EXP-01…EXP-10",
             all(("EXP-%02d" % i) in doc for i in range(1, 11)))
     r.check("DOC-03/13.5 含 V13-1…V13-5",

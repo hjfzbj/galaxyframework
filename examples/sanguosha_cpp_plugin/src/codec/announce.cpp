@@ -99,5 +99,23 @@ bool encode_announcement_changed_push(const AnnouncementChangedPush& in,
     });
 }
 
+bool encode_banner_push(const BannerPush& in, std::vector<uint8_t>* out) {
+    if (out == nullptr) return false;
+    return guard([&]() {
+        out->clear();
+        std::string buf;
+        {
+            protozero::pbf_writer w(buf);
+            if (in.banner_id != 0) w.add_uint32(1, in.banner_id);
+            if (!in.text.empty()) w.add_string(2, in.text);
+            if (in.duration_ms > 0) w.add_int32(3, in.duration_ms);
+            if (in.repeat > 0) w.add_int32(4, in.repeat);
+            if (in.speed_px_s > 0) w.add_int32(5, in.speed_px_s);
+        }
+        out->assign(buf.begin(), buf.end());
+        return true;
+    });
+}
+
 }  // namespace codec
 }  // namespace sgs_plugin

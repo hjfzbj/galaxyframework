@@ -52,12 +52,24 @@ struct AnnouncementChangedPush {
     int32_t enabled_count = 0;
 };
 
+// ---- 0x1023 服务端定时横幅推送（单向）----
+// ★与 0x1020 公告列表是两套机制：公告列表由客户端拉取（类新闻），横幅只在
+//   cron 命中时由服务端主动广播一次；不重放、不随客户端启动出现。
+struct BannerPush {
+    uint32_t banner_id = 0;      // 自增；客户端只以"收到即新通知"为准
+    std::string text;            // 横幅正文（UTF-8）
+    int32_t duration_ms = 60000; // 展示总时长上限（到点必消失）
+    int32_t repeat = 3;          // 滚动轮数
+    int32_t speed_px_s = 90;     // 滚动速度（像素/秒）
+};
+
 bool decode_announcement_list_req(const uint8_t* data, std::size_t len,
                                   AnnouncementListReq* out);
 bool encode_announcement_list_rsp(const AnnouncementListRsp& in,
                                   std::vector<uint8_t>* out);
 bool encode_announcement_changed_push(const AnnouncementChangedPush& in,
                                       std::vector<uint8_t>* out);
+bool encode_banner_push(const BannerPush& in, std::vector<uint8_t>* out);
 
 }  // namespace codec
 }  // namespace sgs_plugin

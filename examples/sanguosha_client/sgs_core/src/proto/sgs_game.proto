@@ -144,6 +144,11 @@ message AskPush {
   int32  target_max = 11;
   uint32 depth = 12;                    // 嵌套深度，顶层 = 0
   repeated string hero_candidates = 13; // HERO_PICK 专用，按 hero_id 字典序排序
+  // ---- 2026-11-24 官方选将流程专用（仅 HERO_PICK 填值，其余 Ask 为默认值）----
+  uint32 self_role = 14;                // 本人身份（sgs::RoleId；选将期即可下发）
+  int32  lord_seat = 15;                // 主公座位号（−1 = 无主公/未定）
+  string lord_hero_id = 16;             // 主公已选武将（主公尚未选完时为空）
+  uint32 hero_pick_phase = 17;          // 1=主公选将阶段；2=其余玩家选将阶段
 }
 
 // ---- 0x1200 AnswerReq / AnswerRsp（同一 msgId，两种 payload）----

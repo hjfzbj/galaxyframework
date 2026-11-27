@@ -94,9 +94,8 @@ Item {
         }
     }
 
-    readonly property string marqueeText: root.announcements.length > 0
-        ? "〈" + String(root.announcements[0].title) + "〉｜" + String(root.announcements[0].content)
-        : "欢迎来到三国杀，选一个模式开始吧"
+    // ★横幅只来自服务端主动推送（0x1023）；公告页/公告按钮才是 0x1020 主动拉取
+    readonly property string marqueeText: gameClient.bannerText
 
     InkScene {
         anchors.fill: parent
@@ -240,6 +239,11 @@ Item {
             height: Math.min(Layout.marqueeH, topRow.height)
             flat: true
             text: root.marqueeText
+            seq: gameClient.bannerSeq
+            repeatCount: gameClient.bannerRepeat > 0
+                         ? gameClient.bannerRepeat : SgsTheme.announce.bannerRepeat
+            speedPxS: gameClient.bannerSpeed > 0
+                      ? gameClient.bannerSpeed : SgsTheme.anim.marqueeSpeed
             unread: root.announceUnread
             onClicked: {
                 root.announceUnread = false;

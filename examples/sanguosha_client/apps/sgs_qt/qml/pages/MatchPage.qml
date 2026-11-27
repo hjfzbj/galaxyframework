@@ -3,8 +3,11 @@
 // ★为什么一个页面两态：方案书 7.1.3 与 7.2 要求「与 7.1.3 同一套几何与 GiltFrame 牌匾」，
 //   且 S10 启用竞技场时只换数据源、页面零改动（2349–2350 行）。用 matchKind 分两段内容，
 //   几何与层级只有一份。
-// ★PVE 态只做"快速匹配到 AI"的过程表演：**立即** createPveSession（调用方已经发了），
-//   本页不做任何协议请求、不排队、不人为延迟开战（7.1.3 时序 ①）。
+// ★PVE 态只做"匹配到 AI"的过程表演：**立即** createPveSession（调用方已经发了），
+//   本页不做任何协议请求、不排队（7.1.3 时序 ①）。
+// ★2026-11-25：服务端开局信息已提前到选将前下发，**不能**因此跳过本页 ——
+//   Route 中 matching 优先于 inGame，本页用「AI 逐个加入（300ms/位）+ 最短展示时长」
+//   把匹配过程完整演完，再退出到对局页面。
 // ★comingSoon 态**绝不调用 startMatch()**（0x1082），也不排队计时（V4-13 / V7-9）。
 import QtQuick 2.15
 import QtQuick.Shapes 1.15
@@ -21,8 +24,15 @@ Item {
     readonly property bool comingSoon: AppUi.matchKind === "comingSoon"
     readonly property int seatCount: Math.max(2, AppUi.pveSeatCount)
     readonly property int aiCount: Math.max(0, root.seatCount - 1)
-    // 7.1.3 ②：最短展示时长（默认 900ms，主题包可调）
-    readonly property int minShowMs: SgsTheme.timing.matchMinShowMs
+    // ★2026-11-25：AI 逐个加入的节拍（每 300ms 点亮一位，可清晰看到过程）
+    readonly property int aiJoinStepMs: 300
+    // 7.1.3 ②：最短展示时长 = max(主题下限, AI 全部加入完毕 + 一拍收尾)
+    readonly property int minShowMs: Math.max(
+        SgsTheme.timing.matchMinShowMs,
+        root.aiCount * root.aiJoinStepMs + SgsTheme.anim.turn)
+    // 已加入的 AI 数（进度文案用）
+    readonly property int joinedAi: Math.min(root.aiCount,
+        Math.floor(root.elapsedMs / root.aiJoinStepMs))
 
     // 7.1.3 座位胶囊：chipW 只是上限，实际宽度必须让 seatCount 枚胶囊 + 间隔 + 内边距
     // 塞进牌匾（否则 5 人局首尾两枚会被牌匾裁掉）。公式唯一实现在 layout.js。
@@ -47,14 +57,15 @@ Item {
         }
     }
 
-    // 匹配成功过渡：240ms 后转 HeroPickPage（只改 opacity/scale，零新增 Item）
+    // 匹配成功过渡：240ms 后退出匹配页 —— 此时 inGame 已为 true，
+    //   route.js 自然落到对局页面（选将对话框以浮层压在对局桌面上）
     Timer {
         interval: SgsTheme.anim.turn
         running: root.success
         onTriggered: AppUi.matching = false;
     }
 
-    // 匹配成功过渡：240ms 内 opacity 1→0 渐隐后转 HeroPickPage（仅 opacity，零资源、零新增 Item）
+    // 匹配成功过渡：240ms 内 opacity 1→0 渐隐后进入对局页面（仅 opacity，零资源）
     NumberAnimation on opacity {
         running: root.success && !SgsTheme.reduceMotion
         from: 1.0
@@ -76,11 +87,14 @@ Item {
         }
     }
 
-    // 三段状态文字（7.1.3 状态文字）
+    // 三段状态文字（7.1.3 状态文字）：逐个加入期间显示进度，全部加入后宣告结果
     readonly property string stateText: {
-        if (root.success) return "准备进入选将";
+        if (root.success) return "准备进入对局";
+        if (root.joinedAi < root.aiCount) {
+            return "正在为您匹配 AI 对手…（" + root.joinedAi + "/" + root.aiCount + "）";
+        }
         if (root.sessionReady) return "已找到 " + root.aiCount + " 位 AI 对手";
-        return "正在为您匹配 AI 对手…";
+        return "正在匹配对手…";
     }
     // 状态推进 → 重放 glowBreath（FontFx 的 label 初始 opacity=0，必须 play 才显形）
     onStateTextChanged: stateFx.play()
@@ -135,8 +149,9 @@ Item {
                 width: parent.width
                 // ★牌匾高度是 clamp(0.42H,300,420)：1024×640 下只有 300dp，
                 //   ring + 胶囊 + 状态 + 说明四段用 gapMd 会顶出牌匾（实测圆环被胶囊压住）。
-                //   这里压到 gapSm，并让圆环按可用高度取，保证任何档位都不重叠。
-                spacing: SgsTheme.size("gapSm")
+                //   这里压到 gapXs，并让圆环按可用高度取，保证任何档位都不重叠
+                //   （★2026-11-25：1024×640 实测底部说明仍被裁掉一行 → 说明按可用高度隐藏）。
+                spacing: SgsTheme.size("gapXs")
 
                 // ① 环形进度：自绘金环 + 绕环旋转的金点（rotation 单属性动画，零 Glow/Blur）
                 Item {
@@ -145,8 +160,8 @@ Item {
                     // ★尺寸取「看得清」与「塞得下」的交集：上限 font.huge*1.2=72dp（再大就抢镜），
                     //   下限 48dp（再小就退化成一个小圆点，1024×640 实测就是"一个点"）。
                     //   同时受 pveBody 高度约束——牌匾高度是 clamp(0.42H,300,420)，小屏只剩 300dp。
-                    width: Math.max(48, Math.min(SgsTheme.font.huge * 1.2,
-                                                 pveBody.height * 0.30))
+                    width: Math.max(44, Math.min(SgsTheme.font.huge * 1.2,
+                                                 pveBody.height * 0.26))
                     height: width
 
                     Rectangle {
@@ -244,12 +259,11 @@ Item {
                         }
                     }
 
-                    // 其余 AI 座位：按 minShowMs/(seat_count-1) 间隔逐个由暗转金点亮
+                    // 其余 AI 座位：每 aiJoinStepMs(300ms) 由暗转金逐个点亮（可见的加入过程）
                     Repeater {
                         model: root.aiCount
                         delegate: Rectangle {
-                            readonly property int litAtMs: Math.round(
-                                root.minShowMs * (index + 1) / Math.max(1, root.aiCount))
+                            readonly property int litAtMs: root.aiJoinStepMs * (index + 1)
                             readonly property bool lit: root.success
                                                         || root.elapsedMs >= litAtMs
                                                         || SgsTheme.reduceMotion
@@ -260,9 +274,14 @@ Item {
                             opacity: lit ? 1.0 : 0.55
                             border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
                             border.color: lit ? SgsTheme.color.gold : SgsTheme.color.goldDim
+                            // ★加入瞬间轻微放大，强化「逐个加入」的可见性
+                            scale: lit ? 1.0 : 0.92
 
                             Behavior on opacity {
                                 // 7.1.3「240ms/枚」：点亮过渡取 anim.turn(240)，不是 anim.switch(120)
+                                NumberAnimation { duration: SgsTheme.anim.turn }
+                            }
+                            Behavior on scale {
                                 NumberAnimation { duration: SgsTheme.anim.turn }
                             }
 
@@ -323,9 +342,10 @@ Item {
                     }
                 }
 
-                // ④ 底部说明
+                // ④ 底部说明（牌匾过矮时隐藏，避免被 clipContent 裁成半行）
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
+                    visible: pveBody.height >= SgsTheme.dp(240)
                     text: "人机对战 · 无需等待真人玩家"
                     color: SgsTheme.color.textMain
                     font.pixelSize: SgsTheme.font.body

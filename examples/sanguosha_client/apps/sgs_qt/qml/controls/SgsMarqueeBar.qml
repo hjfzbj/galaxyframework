@@ -1,14 +1,15 @@
-// qml/controls/SgsMarqueeBar.qml —— 滚动公告横幅（UI 方案书 4.5.3 A / 6.1.1，2026-11-13 重做）
+// qml/controls/SgsMarqueeBar.qml —— 顶部公告横幅（UI 方案书 4.5.3 A / 6.1.1）
 //
-// ★用户实测修订：旧版在页面底部 + 右端一枚红色背景「公告」印章，既压状态栏又不符合
-//   游戏行业观感。改为**顶部细长条**：左侧小喇叭图标 + 金色「公告」二字（无底色）
-//   + 一道竖分隔线，右侧为滚动正文；0x1022 推送只用一个小朱砂圆点提示，不再做印章。
-// ★首页（宽版）与大厅窄标题栏（紧凑版）共用本组件，保证两处口径一致。
-// ★2026-11-13 第二轮用户实测：大厅里横幅**不该有外边框**（像一个输入框似的，破坏标题栏整体感）。
-//   新增 `flat` 开关：为真时不画底板与外框，只留喇叭 + 「公告」+ 滚动正文，直接贴在标题栏上。
-// ★2026-11-13 第二轮复核修正：正文动画改为「左端停留 1.2s → 向左滚出 → 循环」，
-//   旧版首帧正文在可视区之外，进页面先看到一条空横幅（详见 marqueeAnim 注释）。
-// ★零位图：喇叭用 Shape 自绘；几何全部走 SgsTheme.size / Layout 公式。
+// ★2026-11-23 第三次行为重做（用户实测修订）：
+//   ① **从右向左进入**：每轮正文先放在可视区右缘之外，再匀速向左走完全程
+//      （行程 = 可视宽 + 正文宽 + 一个小间距），不会"一上来全部显示再移动"；
+//   ② 有横幅就滚：正文长短只影响单轮时长（按速度算），不影响是否滚动；
+//   ③ 滚满 `repeatCount` 轮后整条收起（`visible=false`、高度归零），版面回到
+//      「没有公告栏」的状态；另设 `maxShowMs` 总时长上限兜底；
+//   ④ `text` 为空不显示、不占位、不兜底；
+//   ⑤ `seq` 为服务端推送序号：同一段文字重复下发时也要重新开始一轮通知。
+//   ★横幅内容只来自**服务端主动推送**（0x1023）；首页「公告」按钮/公告页仍是
+//     客户端主动拉取（0x1020），两者不是同一机制，不得互相替代。
 import QtQuick 2.15
 import QtQuick.Shapes 1.15
 import Sgs.Theme 1.0
@@ -20,23 +21,117 @@ Item {
     property string text: ""
     property bool   unread: false
     property bool   compact: false
-    // 无底板 / 无外框（大厅窄标题栏用，见上）
+    // 无底板 / 无外框（大厅窄标题栏用）
     property bool   flat: false
     property real   barHeight: Layout.marqueeH
-    signal clicked()
+    // 推送序号：变化即视为一次新通知（即使文本相同）
+    property int    seq: 0
+    // 有限通知配置：滚动轮数 / 速度 / 总时长上限（服务端推送可覆盖）
+    property int    repeatCount: SgsTheme.announce.bannerRepeat
+    property int    speedPxS: SgsTheme.anim.marqueeSpeed
+    property int    maxShowMs: SgsTheme.announce.bannerMaxMs
 
-    implicitHeight: root.barHeight
+    signal clicked()
+    signal finished()
+
+    implicitHeight: root.dismissed || root.text.length === 0 ? 0 : root.barHeight
     implicitWidth: Layout.marqueeW(Layout.BASE_W)
+    visible: !root.dismissed && root.text.length > 0
+    clip: true
+
+    // 本轮通知是否已结束（结束后整条横幅消失，不占视觉空间）
+    property bool dismissed: false
+    property bool _ready: false
+    property int  _passes: 0
 
     readonly property real labelW: SgsTheme.size("gapXl") * (root.compact ? 3.0 : 3.6)
 
-    // 文案变化时纠偏：装得下 → 停动画、钉回左端（动画写过的 x 已经把绑定打断，
-    // 不钉会出现「短公告停在上一条滚到的半空中」）；装不下 → 由 running 绑定自动起滚。
-    function syncMarquee() {
-        if (!scrollArea.needScroll) {
-            marqueeAnim.stop();
-            marqueeTxt.x = SgsTheme.size("gapSm");
+    // 正文变化 / 新推送序号 = 新公告：重置计数并重新开始通知
+    //   ★构造期 text 首次赋值时子项尚未创建，必须等 Component.onCompleted 再启动
+    onTextChanged: if (root._ready) root.restart()
+    onSeqChanged: if (root._ready) root.restart()
+    Component.onCompleted: { root._ready = true; root.restart() }
+
+    function restart() {
+        _passes = 0;
+        dismissed = false;
+        scrollAnim.stop();
+        retryTimer.stop();
+        dwellTimer.stop();
+        maxTimer.stop();
+        marqueeTxt.x = scrollArea.width;
+        if (root.text.length === 0) return;
+        if (root.maxShowMs > 0) maxTimer.start();
+        beginPass();
+    }
+
+    function beginPass() {
+        if (root.dismissed || root.text.length === 0) return;
+        // ★构造/首帧几何为 0（甚至负）时不能起跑：否则动画时长被最短值截断，
+        //   一次轮次被瞬间消耗（实测横幅提前消失）。此处等待布局就绪且**不消耗**轮次。
+        if (scrollArea.width <= 0) {
+            retryTimer.start();
+            return;
         }
+        if (SgsTheme.reduceMotion) {
+            // 无障碍：不位移，静止显示 `dwellMs` 后按轮次推进
+            marqueeTxt.x = SgsTheme.size("gapSm");
+            dwellTimer.start();
+            return;
+        }
+        // ★从右缘之外进入：起始 x = 可视宽（整段文字都在右侧看不见），
+        //   终点 = 完整移出左缘。行程 = 可视宽 + 正文宽 + 入口间距。
+        marqueeTxt.x = scrollArea.width;
+        scrollAnim.from = scrollArea.width;
+        scrollAnim.to = -(marqueeTxt.implicitWidth + SgsTheme.size("gapSm"));
+        scrollAnim.duration = Math.max(
+            1200,
+            (scrollArea.width + marqueeTxt.implicitWidth + SgsTheme.size("gapSm"))
+            / Math.max(1, root.speedPxS) * 1000);
+        scrollAnim.restart();
+    }
+
+    // 一轮结束：计数 +1，未达次数则再起一轮，否则收起
+    function endPass() {
+        _passes += 1;
+        if (_passes >= Math.max(1, root.repeatCount)) {
+            dismiss();
+            return;
+        }
+        beginPass();
+    }
+
+    function dismiss() {
+        if (root.dismissed) return;
+        scrollAnim.stop();
+        retryTimer.stop();
+        dwellTimer.stop();
+        maxTimer.stop();
+        root.dismissed = true;
+        root.finished();
+    }
+
+    Timer {
+        id: maxTimer
+        interval: Math.max(1000, root.maxShowMs)
+        repeat: false
+        onTriggered: root.dismiss()
+    }
+
+    // 布局未就绪（宽度 ≤ 0）时的重试：反复探测但不消耗轮次
+    Timer {
+        id: retryTimer
+        interval: 60
+        repeat: false
+        onTriggered: root.beginPass()
+    }
+
+    // reduceMotion 时的每轮停留（不位移）
+    Timer {
+        id: dwellTimer
+        interval: Math.max(300, SgsTheme.announce.bannerDwellMs)
+        repeat: false
+        onTriggered: root.endPass()
     }
 
     Rectangle {
@@ -122,7 +217,7 @@ Item {
         }
     }
 
-    // 右侧滚动正文
+    // 右侧正文区
     Item {
         id: scrollArea
         anchors.left: tag.right
@@ -131,41 +226,33 @@ Item {
         anchors.bottom: parent.bottom
         clip: true
 
-        // 可视宽度（两端各留 gapSm）：决定「装得下就静止、装不下才滚」
-        readonly property real availW: width - SgsTheme.size("gapSm") * 2
-        readonly property bool needScroll: marqueeTxt.implicitWidth > availW
-
         Text {
             id: marqueeTxt
             anchors.verticalCenter: parent.verticalCenter
-            x: SgsTheme.size("gapSm")
-            text: root.text.length > 0 ? root.text : "欢迎来到三国杀"
+            // 首帧必须落在可视区之外（右侧），避免"一上来全部显示"
+            x: scrollArea.width
+            text: root.text
             color: SgsTheme.color.textMain
             font.pixelSize: SgsTheme.font.caption
-            onTextChanged: root.syncMarquee()
-            onImplicitWidthChanged: root.syncMarquee()
+            onImplicitWidthChanged: {
+                // 首帧正文宽度尚未算好时重起一轮；滚动中途不再打断
+                if (root._ready && root.text.length > 0
+                        && root._passes === 0 && !scrollAnim.running)
+                    root.restart();
+            }
         }
 
-        // ★2026-11-13 第二轮修正：旧版 `from: scrollArea.width` + 无限循环，导致**首帧正文
-        //   完全在可视区右侧之外**——用户进首页 / 大厅时先看到一条只有「公告 |」的空条，
-        //   要等文字滚进来才有内容（截图复核 17 张里两处横幅全是空的）。
-        //   改为「先在左端停 1.2s → 再向左滚出 → 循环复位」，首帧就有正文。
-        // ★同时补一条边界：**正文装得下就静止不滚**。否则「欢迎来到三国杀」这种短句
-        //   2 秒后滚出左边，要空等一个完整周期才回来（1280 下 ≈30s 的空条）。
-        SequentialAnimation {
-            id: marqueeAnim
-            running: !SgsTheme.reduceMotion && scrollArea.needScroll
-            loops: Animation.Infinite
-
-            PauseAnimation { duration: 1200 }
-            NumberAnimation {
-                target: marqueeTxt
-                property: "x"
-                from: SgsTheme.size("gapSm")
-                to: -marqueeTxt.implicitWidth
-                duration: Math.max(1000, (scrollArea.width + marqueeTxt.implicitWidth)
-                                   / Math.max(1, SgsTheme.anim.marqueeSpeed) * 1000)
-            }
+        // 每轮：从右缘外进入 → 完整移出左缘；结束后由 endPass() 决定再来一轮还是收起
+        NumberAnimation {
+            id: scrollAnim
+            target: marqueeTxt
+            property: "x"
+            from: scrollArea.width
+            to: -(marqueeTxt.implicitWidth + SgsTheme.size("gapSm"))
+            duration: Math.max(1200, (scrollArea.width + marqueeTxt.implicitWidth
+                                      + SgsTheme.size("gapSm"))
+                               / Math.max(1, root.speedPxS) * 1000)
+            onFinished: root.endPass()
         }
     }
 

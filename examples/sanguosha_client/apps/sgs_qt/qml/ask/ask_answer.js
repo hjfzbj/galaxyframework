@@ -154,6 +154,22 @@ function targetSeats(ask, legalFallback) {
     return out;
 }
 
+// 花色上屏文案：sgs::to_string(Suit) 给的是 SPADE/HEART/CLUB/DIAMOND（内部枚举名），
+//   **不得直接上屏**（中文界面出现英文枚举名）。数值优先，英文名只作旧数据兜底。
+function suitCn(suit) {
+    var n = Number(suit);
+    if (n === 0) return "黑桃";
+    if (n === 1) return "红桃";
+    if (n === 2) return "梅花";
+    if (n === 3) return "方块";
+    var s = (suit === undefined || suit === null) ? "" : String(suit).toUpperCase();
+    if (s === "SPADE") return "黑桃";
+    if (s === "HEART") return "红桃";
+    if (s === "CLUB") return "梅花";
+    if (s === "DIAMOND") return "方块";
+    return "";
+}
+
 function typeOf(ask) {
     if (!ask || ask.type === undefined) return -1;
     return Number(ask.type);

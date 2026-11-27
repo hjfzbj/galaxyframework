@@ -21,10 +21,9 @@ Item {
     function play(seat) {
         root.dyingSeat = Number(seat);
         root.active = true;
-        label.text = (root.host && typeof root.host.seatName === "function")
-                     ? (String(root.host.seatName(Number(seat))) + "濒死 · 求桃")
-                     : ("濒死 · 求桃");
-        label.visible = true;
+        // ★「X 号位濒死，求桃」文案唯一出处是 GamePage 的 `sgs.dyingText`（8.11.5）。
+        //   本组件曾再画一枚 label，8 人局里同一句话出现两遍（实测 evt=8 截图），
+        //   故只保留全屏边缘渐晕 + 座位描边 + 桃形碎裂。
         edges.visible = true;
         // 10.1 第 8 行「座位描边闪烁」：原实现只有全屏边缘呼吸，濒死座位本体没有任何
         // 标记 —— 8 人局里玩家看不出**是谁**在濒死（文字只写座位号）。这里给该座位
@@ -52,7 +51,6 @@ Item {
         seatBreath.stop();
         seatRing.visible = false;
         seatRing.opacity = 0.0;
-        label.visible = false;
         edges.visible = false;
         edges.opacity = 0.0;
     }
@@ -136,21 +134,6 @@ Item {
         NumberAnimation { target: edges; property: "opacity"; from: 0.45; to: 1.0
                           duration: Math.max(1, SgsTheme.anim.breath > 0 ? SgsTheme.anim.breath : 700)
                           easing.type: Easing.InOutQuad }
-    }
-
-    // ---- ② 中央上方书法字 ----
-    Text {
-        id: label
-        objectName: "sgs.fx.dyingText"
-        visible: false
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: SgsTheme.dp(4)
-        text: ""
-        color: SgsTheme.fx.dying
-        font.pixelSize: SgsTheme.font.title
-        font.bold: true
-        style: Text.Outline
-        styleColor: SgsTheme.color.inkMain
     }
 
     // ---- ⑤ 桃形碎裂（放弃求桃的终结表现）----

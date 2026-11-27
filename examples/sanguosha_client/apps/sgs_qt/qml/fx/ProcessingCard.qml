@@ -37,14 +37,25 @@ Item {
     // RESOLVED：下沉 8dp（10.3.5）。★用 Transform.Translate 而不是 y：
     //   本组件在 Row 里被布局（Row 会接管子项 x/y），直接改 y 会被位置器覆盖，
     //   "下沉"就永远看不出来。Translate.y 属 3.7.4 属性动画白名单。
-    transform: Translate {
-        id: sink
-        y: root.resolved ? SgsTheme.dp(8) : 0
-        Behavior on y {
-            enabled: !root.reduceMotion
-            NumberAnimation { duration: Math.max(1, SgsTheme.anim.turn) }
+    // DISCARD：向弃牌堆位（stage 右上角）平移 —— 同样只改 Translate.x，不碰 Row 的 x/y。
+    transform: [
+        Translate {
+            id: sink
+            y: root.resolved ? SgsTheme.dp(8) : 0
+            Behavior on y {
+                enabled: !root.reduceMotion
+                NumberAnimation { duration: Math.max(1, SgsTheme.anim.turn) }
+            }
+        },
+        Translate {
+            id: flyOut
+            x: root.phase === "DISCARD" ? SgsTheme.dp(72) : 0
+            Behavior on x {
+                enabled: !root.reduceMotion
+                NumberAnimation { duration: Math.max(1, SgsTheme.anim.turn) }
+            }
         }
-    }
+    ]
     opacity: root.phase === "DISCARD" ? 0.0 : (root.resolved ? 0.45 : 1.0)
     scale: root.phase === "DISCARD" ? 0.9 : 1.0
 

@@ -138,6 +138,11 @@ struct AskPush {
     int32_t  target_max = 0;
     uint32_t depth = 0;
     std::vector<std::string> hero_candidates;
+    // ★2026-11-24 官方选将流程：仅 HERO_PICK 填值
+    uint32_t self_role = 0;              // 本人身份（sgs::RoleId）
+    int32_t  lord_seat = -1;             // 主公座位号（−1 = 无主公）
+    std::string lord_hero_id;            // 主公已选武将（主公未选完为空）
+    uint32_t hero_pick_phase = 0;        // 1=主公选将；2=其余玩家选将
 };
 
 // ---- 0x110E EventPush ----

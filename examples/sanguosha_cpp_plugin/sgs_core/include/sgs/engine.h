@@ -426,6 +426,13 @@ private:
     std::map<int, std::vector<std::string>> hero_candidates_;
     std::vector<int>      hero_pick_pending_;
     bool                  all_hero_picked_ = false;
+    // ★2026-11-24 官方选将流程：主公先选，选完再同时下发其余座位。
+    //   hero_pick_lord_first_：本局是否采用「主公先行」；
+    //   hero_pick_all_open_：其余座位的 HERO_PICK 是否已下发（防止重复下发）。
+    bool                  hero_pick_lord_first_ = false;
+    bool                  hero_pick_all_open_ = false;
+    // 下发单个座位的 HERO_PICK 询问（start 与主公选完后共用）。
+    void issue_hero_pick_ask(int seat);
 
     // 【杀】→ 目标响应【闪】的挂起上下文（S5.2；S5.3 起并入完整响应链）
     struct PendingShan { int src = -1; int dst = -1; CardId card; bool active = false; };

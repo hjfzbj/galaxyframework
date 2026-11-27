@@ -18,6 +18,7 @@
 #include <QUrl>
 
 #include <cmath>
+#include <cstdio>
 
 namespace {
 
@@ -54,6 +55,16 @@ QString relPathOf(const QString& id) {
 QUrl toUrl(const QString& path) {
     if (path.startsWith(QLatin1String(":/"))) return QUrl(QStringLiteral("qrc") + path);
     return QUrl::fromLocalFile(path);
+}
+
+// SGS_DEBUG=1 时逐次打点（第 10 章 M10-7 取证：事件 → 音频 id → 实际落地档位）。
+// 档位：FILE（用户/qrc 文件）/ SYNTH（程序合成）/ SILENT（BGM 合成规则=静默）/
+//       NODEV（无输出设备）/ NOFMT（设备不支持格式）/ MUTED（总静音）。
+void tracePlay(const QString& id, const QString& tier) {
+    static const bool on = qEnvironmentVariableIsSet("SGS_DEBUG");
+    if (!on) return;
+    std::fprintf(stdout, "audio.play id=%s tier=%s\n", qPrintable(id), qPrintable(tier));
+    std::fflush(stdout);
 }
 
 }  // namespace
@@ -341,6 +352,7 @@ void SgsAudioProvider::startIn(Voice& v, const QString& id, qreal volume, bool f
         v.media->setMedia(QMediaContent(toUrl(file)));
         v.media->setVolume(volume);
         v.media->play();
+        tracePlay(id, QStringLiteral("FILE"));
         emit played(id, QStringLiteral("FILE"), false);
         return;
     }
@@ -351,6 +363,7 @@ void SgsAudioProvider::startIn(Voice& v, const QString& id, qreal volume, bool f
     if (pcm.isEmpty()) {
         // BGM 合成规则 = 静默（3.9.4）；界面与对局完全正常，不是失败
         v.busy = false;
+        tracePlay(id, QStringLiteral("SILENT"));
         emit played(id, QStringLiteral("SILENT"), true);
         return;
     }
@@ -367,12 +380,14 @@ void SgsAudioProvider::startIn(Voice& v, const QString& id, qreal volume, bool f
     if (info.isNull()) {
         // 设备不可用：静默降级，不弹框、不记 ERROR（3.9.4）
         v.busy = false;
+        tracePlay(id, QStringLiteral("NODEV"));
         emit played(id, QStringLiteral("NODEV"), true);
         return;
     }
     if (!info.isFormatSupported(fmt)) fmt = info.nearestFormat(fmt);
     if (!fmt.isValid()) {
         v.busy = false;
+        tracePlay(id, QStringLiteral("NOFMT"));
         emit played(id, QStringLiteral("NOFMT"), true);
         return;
     }
@@ -388,6 +403,7 @@ void SgsAudioProvider::startIn(Voice& v, const QString& id, qreal volume, bool f
         if (st == QAudio::IdleState || st == QAudio::StoppedState) slot->busy = false;
     });
 
+    tracePlay(id, QStringLiteral("SYNTH"));
     emit played(id, QStringLiteral("SYNTH"), true);
 }
 
@@ -407,6 +423,7 @@ void SgsAudioProvider::play(const QString& id, const QString& group) {
     }
 
     if (muteAll_) {
+        tracePlay(id, QStringLiteral("MUTED"));
         emit played(id, g, false);
         return;
     }
@@ -416,7 +433,13 @@ void SgsAudioProvider::play(const QString& id, const QString& group) {
     if (g == QLatin1String("BGM")) {
         if (bgm_.isEmpty()) return;
         // 同一场景重复触发不重启
-        if (bgm_[0].busy && bgm_[0].id == id) return;
+        if (bgm_[0].busy && bgm_[0].id == id) {
+            if (qEnvironmentVariableIsSet("SGS_DEBUG")) {
+                std::fprintf(stdout, "audio.skip id=%s reason=same\n", qPrintable(id));
+                std::fflush(stdout);
+            }
+            return;
+        }
         startIn(bgm_[0], id, vol, false, /*loop=*/true);
         return;
     }

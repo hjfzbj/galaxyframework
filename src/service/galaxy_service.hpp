@@ -455,6 +455,10 @@ private:
     struct CronState {
         std::atomic<bool> cancelled{false};
         std::atomic<std::uint64_t> current_arm_id{0};
+        // ★对外稳定 jobId（= scheduleCronJob 首次返回的 arm id）。onCronJob
+        //   必须回传它，否则重挂后 id 会变，插件端按返回值比对会在第二次
+        //   触发起全部失配（2026-11-23 修复）。
+        std::atomic<std::uint64_t> job_id{0};
     };
     std::mutex cron_mutex_;
     std::unordered_map<std::uint64_t, std::shared_ptr<CronState>> cron_jobs_;

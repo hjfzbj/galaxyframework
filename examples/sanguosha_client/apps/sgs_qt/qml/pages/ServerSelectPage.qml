@@ -392,7 +392,7 @@ Item {
         anchors.right: parent.right
         anchors.topMargin: SgsTheme.size("gapLg")
         anchors.rightMargin: SgsTheme.size("gapLg")
-        size: SgsTheme.dp(26)
+        size: SgsTheme.size("iconBtn")
         iconId: "back"
         text: "返回设置"
         z: 10

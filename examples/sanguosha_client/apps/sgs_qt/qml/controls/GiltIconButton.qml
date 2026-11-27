@@ -28,7 +28,8 @@ Item {
     property bool selected: false
     property bool pressed: false               // 外部可驱动；内部与鼠标按下取或
     property bool focused: root.activeFocus    // 键盘焦点（或用 activeFocus）
-    property int size: Math.round(SgsTheme.size("badgeSize") * 2)
+    // ★统一菜单栏图标按钮尺寸：全站只用 iconBtn 一个令牌（2026-11-22）
+    property int size: SgsTheme.size("iconBtn")
     // ★10.5 B1：图标按钮与文字按钮共用同一个语义键表（audio_map.js::uiSfxMap）
     property string sfxKind: "click"
 
@@ -412,20 +413,22 @@ Item {
                 }
             }
 
-            // 返回：左向箭头
+            // 返回：细线左向箭头（chevron + 横杆，行业标准 linear arrow-left）
+            // ★2026-11-22：由实心粗箭头改为 1.8dp 圆头线性图标，视觉重量与其它线性图标一致
             Shape {
                 anchors.fill: iconBox
                 visible: root.iconId === "back"
                 ShapePath {
-                    strokeWidth: 0
-                    fillColor: SgsTheme.color.goldBright
-                    startX: iconBox.width * 0.20; startY: iconBox.height * 0.50
-                    PathLine { x: iconBox.width * 0.50; y: iconBox.height * 0.22 }
-                    PathLine { x: iconBox.width * 0.50; y: iconBox.height * 0.38 }
-                    PathLine { x: iconBox.width * 0.82; y: iconBox.height * 0.38 }
-                    PathLine { x: iconBox.width * 0.82; y: iconBox.height * 0.62 }
-                    PathLine { x: iconBox.width * 0.50; y: iconBox.height * 0.62 }
-                    PathLine { x: iconBox.width * 0.50; y: iconBox.height * 0.78 }
+                    strokeWidth: Math.max(1, SgsTheme.dp(1.8))
+                    strokeColor: SgsTheme.color.goldBright
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+                    startX: iconBox.width * 0.66; startY: iconBox.height * 0.26
+                    PathLine { x: iconBox.width * 0.40; y: iconBox.height * 0.50 }
+                    PathLine { x: iconBox.width * 0.66; y: iconBox.height * 0.74 }
+                    PathMove { x: iconBox.width * 0.40; y: iconBox.height * 0.50 }
+                    PathLine { x: iconBox.width * 0.84; y: iconBox.height * 0.50 }
                 }
             }
 
@@ -537,11 +540,34 @@ Item {
         interval: 300
         onTriggered: tip.shown = true
     }
+    // ★2026-11-22 修复「提示文字跑到左上角」：
+    //   旧写法在对象声明期求值 `root.Window.window`（此时恒为 null），
+    //   parent 被绑定成 root.parent；随后 QML 引擎把声明子项自动挂到按钮上并**断开该绑定**，
+    //   提示条从此以按钮自身为坐标系 → x/y 被钳到 (0,0)，出现在按钮/窗口左上。
+    //   改为：先不设 parent，等窗口就绪后**命令式**挂到 contentItem，并在每次显示前校正。
+    function attachOverlay() {
+        var w = root.Window.window;
+        if (!w) return;
+        if (tip.parent !== w.contentItem) tip.parent = w.contentItem;
+        // ★重挂父项后几何/坐标系才稳定，等本轮事件处理完再按 contentItem 重算一次
+        Qt.callLater(tip.reposition);
+    }
+    Component.onCompleted: attachOverlay()
+    onWindowChanged: attachOverlay()
+
+    // 窗口尺寸变化同样重算（防止缩窗后提示跑到边缘外）
+    Connections {
+        target: root.Window.window
+        ignoreUnknownSignals: true
+        function onWidthChanged() { if (tip.shown) tip.reposition() }
+        function onHeightChanged() { if (tip.shown) tip.reposition() }
+    }
+
     SgsTooltip {
         id: tip
-        parent: root.Window.window ? root.Window.window.contentItem : root.parent
         anchorItem: root
         title: root.text
         shown: false
+        onShownChanged: if (shown) root.attachOverlay()
     }
 }

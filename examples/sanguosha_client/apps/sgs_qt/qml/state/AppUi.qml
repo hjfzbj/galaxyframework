@@ -16,6 +16,8 @@ QtObject {
     property string selectedModeId: ""        // 空串 = 首页（模式选择）
     property string lobbyCategory: ""         // ★信息架构修订：首页大按钮选中的大类（如"身份局"）
     property bool   heroPicking: false        // currentAsk.type === 17
+    // ★2026-11-24 官方选将流程：本人已提交选将（等待其他人时据此显示不同等待文案）。
+    property bool   heroPickSubmitted: false
     property bool   matching: false           // 人机对战 / 竞技场占位
     property string matchKind: "pve"          // pve / comingSoon（7.1 / 7.2）
     // 7.1.3 / 7.1.2：PVE 的创建参数（人数 / 单局时长 / 包类 / 禁将 / 点将）。
@@ -184,6 +186,7 @@ QtObject {
         root.selectedModeId = "";
         root.lobbyCategory = "";
         root.heroPicking = false;
+        root.heroPickSubmitted = false;
         root.matching = false;
         root.matchKind = "pve";
         root.resultVisible = false;
@@ -212,6 +215,7 @@ QtObject {
     //   （inRoom_ 等）由 GameClient.onPveLeaveRsp / onPveEventPush 统一清理。
     function resetPveExitState() {
         root.heroPicking = false;
+        root.heroPickSubmitted = false;
         root.matching = false;
         root.matchKind = "pve";
         root.resultVisible = false;

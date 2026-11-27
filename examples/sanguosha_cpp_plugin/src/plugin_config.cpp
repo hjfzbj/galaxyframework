@@ -434,6 +434,80 @@ const PluginConfig& load_config(std::string* err) {
         }
     }
 
+    // ★服务端定时横幅（0x1023）：缺省关闭，不配置就不主动下发。
+    auto bit = root.find("banner");
+    if (bit != root.end() && bit->is_object()) {
+        const auto& bn = *bit;
+        auto enabled_it = bn.find("enabled");
+        if (enabled_it != bn.end() && enabled_it->is_boolean()) {
+            g_config.banner.enabled = enabled_it->get<bool>();
+        }
+        auto cron_it = bn.find("cron");
+        if (cron_it != bn.end() && cron_it->is_string()) {
+            g_config.banner.cron = cron_it->get<std::string>();
+        }
+        auto text_it = bn.find("text");
+        if (text_it != bn.end() && text_it->is_string()) {
+            g_config.banner.text = text_it->get<std::string>();
+        }
+        auto dur_it = bn.find("duration_sec");
+        if (dur_it != bn.end() && dur_it->is_number_integer()) {
+            int64_t v = dur_it->get<int64_t>();
+            if (v > 0 && v <= 3600) {
+                g_config.banner.duration_sec = static_cast<int32_t>(v);
+            } else {
+                log_warn("config: banner.duration_sec=%lld out of range (0,3600], "
+                         "fallback to 60", static_cast<long long>(v));
+            }
+        }
+        auto rep_it = bn.find("repeat");
+        if (rep_it != bn.end() && rep_it->is_number_integer()) {
+            int64_t v = rep_it->get<int64_t>();
+            if (v >= 1 && v <= 10) {
+                g_config.banner.repeat = static_cast<int32_t>(v);
+            } else {
+                log_warn("config: banner.repeat=%lld out of range [1,10], "
+                         "fallback to 3", static_cast<long long>(v));
+            }
+        }
+        auto spd_it = bn.find("speed_px_s");
+        if (spd_it != bn.end() && spd_it->is_number_integer()) {
+            int64_t v = spd_it->get<int64_t>();
+            if (v >= 20 && v <= 400) {
+                g_config.banner.speed_px_s = static_cast<int32_t>(v);
+            } else {
+                log_warn("config: banner.speed_px_s=%lld out of range [20,400], "
+                         "fallback to 90", static_cast<long long>(v));
+            }
+        }
+        // 超长正文按 512 码点截断（横幅只有一行，长文没有可读性；
+        // 截断必须落在 UTF-8 码点边界，不能切断多字节序列）
+        {
+            std::string& s = g_config.banner.text;
+            size_t i = 0, cps = 0;
+            while (i < s.size() && cps < 512) {
+                const unsigned char c = static_cast<unsigned char>(s[i]);
+                size_t adv = 1;
+                if ((c & 0xE0) == 0xC0) adv = 2;
+                else if ((c & 0xF0) == 0xE0) adv = 3;
+                else if ((c & 0xF8) == 0xF0) adv = 4;
+                i += std::min(adv, s.size() - i);
+                ++cps;
+            }
+            if (i < s.size()) {
+                log_warn("config: banner.text exceeds 512 chars, truncated");
+                s.erase(i);
+            }
+        }
+        if (g_config.banner.enabled
+                && (g_config.banner.cron.empty() || g_config.banner.text.empty())) {
+            log_warn("config: banner.enabled=true but cron/text empty, banner disabled");
+            g_config.banner.enabled = false;
+        }
+    } else if (bit != root.end() && !bit->is_null()) {
+        log_warn("config: 'banner' is not an object, fallback to defaults");
+    }
+
     log_info("config loaded from '%s' (debug_tools=%s, min_client_version=%s, "
              "reject_prerelease=%s, min_client_version_beta=%s, "
              "cooldown_days=%d, filter_words=%s, announcements=%s)",

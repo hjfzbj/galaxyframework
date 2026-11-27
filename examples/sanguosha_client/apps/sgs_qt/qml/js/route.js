@@ -32,7 +32,8 @@ var PAGES = {
 //   ② 未建连一律回选择服务器（切换服务器 = 断开，4.3 末段）；
 //   ③ 已连接未登录：注册页与登录页互斥；
 //   ④ matching 优先于首页 / 大厅 / 房间 / 对局（4.3 加粗）；
-//   ⑤ heroPicking 优先于 inRoom / inGame（4.3「★heroPicking 必须优先」，否则选将无宿主）；
+//   ⑤ inGame 优先于 heroPicking（2026-11-24 官方流程）：匹配完成即进入对局页面，
+//      选将改为对局页内的浮层；heroPick 页面仅作 inGame=false 时的兜底宿主；
 //   ⑥ 结算（gameOver）发生在 inGame 刚置 false 之后，必须压过 inRoom；
 //   ⑦ 最后才是大厅 / 首页。
 function resolve(s) {
@@ -43,8 +44,9 @@ function resolve(s) {
     if (!s.connected) return PAGES.serverSelect;
     if (!s.loggedIn) return s.registering ? PAGES.register : PAGES.login;
     if (s.matching || s.inMatch) return PAGES.match;
-    if (s.heroPicking) return PAGES.heroPick;
+    // ★2026-11-24：已进入对局时，选将只作为对局页内的浮层，不再切走页面。
     if (s.inGame) return PAGES.game;
+    if (s.heroPicking) return PAGES.heroPick;
     if (s.resultVisible) return PAGES.result;
     if (s.inRoom) return PAGES.room;
     if (s.selectedMode) return PAGES.modeLobby;
@@ -72,6 +74,7 @@ function table() {
         { case: "matching",      state: { connected: true,  loggedIn: true, selectedMode: true, matching: true } },
         { case: "inMatch",       state: { connected: true,  loggedIn: true, inMatch: true } },
         { case: "heroPick",      state: { connected: true,  loggedIn: true, inRoom: true, heroPicking: true } },
+        { case: "gameHeroPick",  state: { connected: true,  loggedIn: true, inRoom: true, inGame: true, heroPicking: true } },
         { case: "room",          state: { connected: true,  loggedIn: true, inRoom: true } },
         { case: "game",          state: { connected: true,  loggedIn: true, inRoom: true, inGame: true } },
         { case: "result",        state: { connected: true,  loggedIn: true, inRoom: true, resultVisible: true } }

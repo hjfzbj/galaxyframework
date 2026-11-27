@@ -308,30 +308,48 @@ Window {
         }
 
         // ③ Ask：type===17 即选将期 → 置 heroPicking（4.3「heroPicking 必须优先于 inRoom/inGame」）
-        // ★置位/清位规则（4.3 注 + 4.5.8 强制约束 6）：
+        // ★置位/清位规则（2026-11-24 官方选将流程修订）：
         //   type===17 → 置位；非选将的新 Ask → 清位；
-        //   **空 ask（应答后 GameClient 广播）不清位** —— 选将页要留到 GameStartPush
-        //   （4.5.8「全员选完 → GameStartPush → applyStart 清 heroPicking」），
-        //   应答后只是操作区收起、候选区转「已选」，页面不跳走。
-        //   超时（G-03 系统代答）/ 对局开始 / 结算 / 离房 走各自分支清位。
+        //   **空 ask（应答后 GameClient 广播）不清位** —— 选将浮层要留到全员选完；
+        //   收口改由 `heroPickDone`（GameStart 事件）负责，而不是 GameStartPush
+        //   （后者现在提前到选将开始前下发，用于先亮座位与身份）。
         function onAskReceived(ask) {
             var t = (ask && ask.type !== undefined) ? Number(ask.type) : -1;
-            if (AskAnswer.pageHosted(t)) AppUi.heroPicking = true;
-            else if (t >= 0) AppUi.heroPicking = false;
-            // t < 0（ask 被消费/清空）：heroPicking 保持，由下列分支收口
+            if (AskAnswer.pageHosted(t)) {
+                AppUi.heroPicking = true;
+                AppUi.heroPickSubmitted = false;
+            } else if (t >= 0) {
+                AppUi.heroPicking = false;
+            }
+            // t < 0（ask 被消费/清空）：heroPicking 保持，由 heroPickDone 收口
+        }
+
+        // ③c 全员选将完成（GameStart 事件）：选将浮层/等待条收口（官方流程）
+        function onHeroPickDoneChanged() {
+            if (gameClient.heroPickDone) {
+                AppUi.heroPicking = false;
+                AppUi.heroPickSubmitted = false;
+            }
         }
 
         // ③b Ask 超时（G-03 系统代答）：选将期就此结束，清位（4.3 清位分支：超时/开局/结算/离房）
+        //   ★同时置 heroPickSubmitted：本人已由系统代答，等待浮层应显示「等待其他玩家选将…」
+        //   而不是「主公正在选将…」。
         function onAskTimedOut() {
             AppUi.heroPicking = false;
+            AppUi.heroPickSubmitted = true;
         }
 
-        // ④ 对局开始：applyStart() 之后 inGame=true → 清 heroPicking / resultVisible
+        // ④ 进入对局：applyStart() 之后 inGame=true → 清 resultVisible / matching
+        // ★2026-11-24：**不再在此清 heroPicking** —— GameStartPush 已提前到选将前，
+        //   此时选将可能刚开始；heroPicking 由 Ask(17) 置位、由 heroPickDone 收口。
         function onGameStateChanged() {
             if (gameClient.inGame) {
-                AppUi.heroPicking = false;
                 AppUi.resultVisible = false;
-                AppUi.matching = false;
+                // ★2026-11-25：**不再在此清 matching** —— GameStartPush 已提前到选将前，
+                //   若这里立即退出匹配页，AI 逐个加入的匹配动画会一闪而过（用户实测退化）。
+                //   匹配动画由 MatchPage 自己的最短展示时长收口（届时 inGame 已为 true，
+                //   路由自然落到对局页面）。
             }
         }
 

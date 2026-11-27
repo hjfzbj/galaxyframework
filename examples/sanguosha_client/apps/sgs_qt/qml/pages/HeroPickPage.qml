@@ -7,6 +7,13 @@
 // ★候选下标来自 currentAsk.hero_candidates（field 13），**禁止按武将名匹配**（9.3 下标语义）。
 //   此前误读 ask.options：真实链路 HERO_PICK 的 options 为空，候选只在 hero_candidates。
 // ★交互：单击选中（金框 + 上浮 8dp）、双击直接确认、hover 展开技能全文（SkillTooltip）。
+//
+// ★2026-11-22 布局返工（用户实测：倒计时位置不对 / 身份提示区拥挤）：
+//   ① 倒计时从**窗顶外挂**收进选将面板顶部，紧跟牌匾居中，读序「标题 → 剩余时间 → 身份 → 候选」；
+//   ② 身份占位区由 24% 面板高压到固定 64dp 的**单行提示 + 座位胶囊**，删掉无意义的自转牌背；
+//   ③ 底部按钮改为居中排布，不再用 40% 空白占位把按钮挤到右侧；
+//   ④ 身份仍是「分配中…（开局揭晓）」，但**不再在候选卡上打「主公」角标**——
+//      那个角标是「主公候选池」标记，被误读成玩家身份，已移除（身份文案在 GamePage 开局给出）。
 import QtQuick 2.15
 import Sgs.Theme 1.0
 import Sgs.Core 1.0
@@ -15,7 +22,6 @@ import "../controls"
 import "../components"
 import "../ask"
 import "../js/layout.js" as Layout
-import "../js/i18n.js" as I18n
 
 Item {
     id: root
@@ -71,36 +77,13 @@ Item {
         calligraphyText: "选择武将"
     }
 
-    // ---- 选将倒计时（顶部，4.5.8）----
-    Row {
-        id: topTimer
-        anchors.top: parent.top
-        anchors.topMargin: SgsTheme.size("gapMd")
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: SgsTheme.size("gapMd")
-
-        CountdownBar {
-            width: Math.min(root.width * 0.4, SgsTheme.dp(360))
-            height: SgsTheme.dp(12)
-            anchors.verticalCenter: parent.verticalCenter
-            totalMs: root.totalMs
-            remainingMs: root.remaining
-        }
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.timedOut ? "已超时：由系统代选" : ("剩余 " + Math.ceil(root.remaining / 1000) + " s")
-            color: root.timedOut ? SgsTheme.color.semanticDanger : SgsTheme.color.textDim
-            font.pixelSize: SgsTheme.font.caption
-        }
-    }
-
     GiltFrame {
         id: panel
-        anchors.top: topTimer.bottom
-        anchors.topMargin: SgsTheme.size("gapSm")
+        anchors.top: parent.top
+        anchors.topMargin: SgsTheme.size("gapLg")
         anchors.horizontalCenter: parent.horizontalCenter
         width: Layout.lobbyW(root.width)
-        height: Layout.lobbyH(root.height) - topTimer.height - SgsTheme.size("gapLg")
+        height: Layout.lobbyH(root.height) - SgsTheme.size("gapLg") * 2
         clipContent: true
 
         // ---- 顶部牌匾 ----
@@ -111,59 +94,66 @@ Item {
             text: "选择武将"
         }
 
-        // ---- 身份占位区（面板上部 1/4）----
+        // ---- 倒计时（面板内、牌匾正下方居中；4.5.8）----
+        Row {
+            id: timerRow
+            anchors.top: title.bottom
+            anchors.topMargin: SgsTheme.size("gapSm")
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: SgsTheme.dp(24)
+            spacing: SgsTheme.size("gapMd")
+
+            CountdownBar {
+                width: Math.min(panel.width * 0.42, SgsTheme.dp(340))
+                height: SgsTheme.dp(10)
+                anchors.verticalCenter: parent.verticalCenter
+                totalMs: root.totalMs
+                remainingMs: root.remaining
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.timedOut ? "已超时：由系统代选"
+                                    : ("剩余 " + Math.ceil(root.remaining / 1000) + " 秒")
+                color: root.timedOut ? SgsTheme.color.textDanger : SgsTheme.color.textDim
+                font.pixelSize: SgsTheme.font.caption
+            }
+        }
+
+        // ---- 身份 / 座位区（固定 64dp，单行提示 + 座位胶囊）----
         Item {
             id: roleArea
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: title.bottom
-            height: parent.height * 0.24
+            anchors.top: timerRow.bottom
+            anchors.topMargin: SgsTheme.size("gapSm")
+            height: SgsTheme.dp(64)
 
-            // ★4.5.8 强制约束 5 / V4-22：身份占位**恒显**，普通场与 PVE 都不提前揭晓身份。
-            //   PVE 时上方让位给 AI 座位状态条（7.1.3），两者按垂直偏移分层，零重叠。
-            Column {
+            // ★4.5.8 强制约束 5 / V4-22：身份占位**恒显**，不提前揭晓。
+            //   2026-11-22：合并成一行，字号回到 caption，右侧座位胶囊同排。
+            Text {
                 id: roleHint
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.verticalCenter: parent.verticalCenter
-                // ★两种模式都上移：普通场下方还要放座位胶囊条，居中会与之叠字
-                anchors.verticalCenterOffset: -roleArea.height * 0.24
-                spacing: SgsTheme.size("gapXs")
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "身份分配中…"
-                    color: SgsTheme.color.gold
-                    font.pixelSize: SgsTheme.font.calligraphy
-                }
-                Text {
-                    // PVE 下隐藏第二行说明，给下方 AI 胶囊让出高度（避免 1280×800 挤压）
-                    visible: !root.pve
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "身份与胜利条件由开局下发，本页不提前显示"
-                    color: SgsTheme.color.textDim
-                    font.pixelSize: SgsTheme.font.caption
-                }
+                anchors.top: parent.top
+                text: "身份分配中…（开局揭晓）"
+                color: SgsTheme.color.gold
+                font.pixelSize: SgsTheme.font.caption
             }
 
-            // ★7.1.3：PVE 座位状态条 —— 本人「你」+ seat_count−1 个「AI · N 号位」。
+            // ★7.1.3：座位状态条 —— 本人「你」+ 其余座位。
+            //   ★2026-11-22 修复：旧实现用「按座位数均分宽度」硬压芯片，
+            //     「AI 2 号位 选将中」在 5/8 人局下必然溢出并互相覆盖。
+            //     现改为**按内容自适应宽度**：芯片只放座位号 + 一个状态圆点，
+            //     「选将中/已选」由圆点颜色表达（行业标准做法，避免长文案）。
             //   ★不显示 AI 的倒计时（协议不下发 AI 的选将进度；编造动画就是假状态）。
-            //   状态取 players.playerAt(seat).heroId：AI 由 tick_hero_pick 自动应答，
-            //   应答后 heroId 才有值 → 「已选」；在此之前恒为「选将中」，语义准确。
             Row {
                 id: pveStrip
                 visible: root.pve
                 anchors.horizontalCenter: parent.horizontalCenter
-                anchors.verticalCenter: parent.verticalCenter
-                // 与恒显的身份占位上下分层（4.5.8 约束 5），不吃掉 roleArea 顶部
-                anchors.verticalCenterOffset: roleArea.height * 0.20
-                spacing: SgsTheme.size("gapMd")
-                readonly property real chipW: Math.max(SgsTheme.size("badgeSize") * 2.4,
-                                                       Math.min(SgsTheme.size("cardW") * 1.15,
-                                                                (roleArea.width - SgsTheme.size("gapLg") * 2)
-                                                                / Math.max(1, root.seatCount)
-                                                                - SgsTheme.size("gapMd")))
-                // 胶囊高度按 roleArea 可用高度封顶，避免与上方身份占位叠字
-                readonly property real chipH: Math.min(pveStrip.chipW * 1.15,
-                                                       roleArea.height * 0.46)
+                anchors.bottom: parent.bottom
+                height: SgsTheme.dp(28)
+                spacing: SgsTheme.size("gapSm")
+                readonly property real chipH: SgsTheme.dp(24)
+                readonly property real dotSize: SgsTheme.dp(7)
 
                 function aiPicked(seat) {
                     var row = gameClient.players ? gameClient.players.playerAt(seat) : ({});
@@ -171,164 +161,124 @@ Item {
                 }
 
                 // 本人
-                Column {
-                    spacing: SgsTheme.size("gapXs")
-                    Rectangle {
-                        width: pveStrip.chipW
-                        height: pveStrip.chipH
-                        radius: SgsTheme.radius.sm
-                        color: SgsTheme.color.bgPanel
-                        border.width: Math.max(1, Math.round(SgsTheme.size("borderThick")))
-                        border.color: SgsTheme.color.goldBright
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: selfBody.implicitWidth + SgsTheme.size("gapSm") * 2
+                    height: pveStrip.chipH
+                    radius: SgsTheme.radius.pill
+                    color: SgsTheme.color.bgControl
+                    border.width: Math.max(1, Math.round(SgsTheme.size("borderThick")))
+                    border.color: SgsTheme.color.goldBright
+                    Row {
+                        id: selfBody
+                        anchors.centerIn: parent
+                        spacing: SgsTheme.size("gapXs")
                         Text {
-                            anchors.centerIn: parent
+                            anchors.verticalCenter: parent.verticalCenter
                             text: "你"
                             color: SgsTheme.color.goldBright
-                            font.pixelSize: SgsTheme.font.card
+                            font.pixelSize: SgsTheme.font.caption
                             font.bold: true
                         }
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: root.selected >= 0 ? "已选" : "选将中"
-                        color: root.selected >= 0 ? SgsTheme.color.textGold : SgsTheme.color.textDim
-                        font.pixelSize: SgsTheme.font.caption
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: pveStrip.dotSize
+                            height: pveStrip.dotSize
+                            radius: width / 2
+                            color: root.selected >= 0 ? SgsTheme.color.goldBright
+                                                      : SgsTheme.color.bgPanel
+                            border.width: 1
+                            border.color: SgsTheme.color.goldDim
+                        }
                     }
                 }
 
                 Repeater {
                     model: Math.max(0, root.seatCount - 1)
-                    delegate: Column {
-                        spacing: SgsTheme.size("gapXs")
-                        Rectangle {
-                            width: pveStrip.chipW
-                            height: pveStrip.chipH
-                            radius: SgsTheme.radius.sm
-                            color: SgsTheme.color.bgPanel
-                            border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
-                            border.color: SgsTheme.color.goldDim
-                            Column {
-                                anchors.centerIn: parent
-                                spacing: 0
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: "AI"
-                                    color: SgsTheme.color.textMain
-                                    font.pixelSize: SgsTheme.font.body
-                                    font.bold: true
-                                }
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: (index + 2) + " 号位"
-                                    color: SgsTheme.color.textDim
-                                    font.pixelSize: SgsTheme.font.caption
-                                }
+                    delegate: Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: aiBody.implicitWidth + SgsTheme.size("gapSm") * 2
+                        height: pveStrip.chipH
+                        radius: SgsTheme.radius.pill
+                        color: SgsTheme.color.bgPanel
+                        border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
+                        border.color: pveStrip.aiPicked(index + 1) ? SgsTheme.color.goldBright
+                                                                   : SgsTheme.color.goldDim
+                        Row {
+                            id: aiBody
+                            anchors.centerIn: parent
+                            spacing: SgsTheme.size("gapXs")
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "AI " + (index + 2)
+                                color: SgsTheme.color.textMain
+                                font.pixelSize: SgsTheme.font.caption
+                            }
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: pveStrip.dotSize
+                                height: pveStrip.dotSize
+                                radius: width / 2
+                                color: pveStrip.aiPicked(index + 1) ? SgsTheme.color.goldBright
+                                                                    : SgsTheme.color.bgPanel
+                                border.width: 1
+                                border.color: SgsTheme.color.goldDim
                             }
                         }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: pveStrip.aiPicked(index + 1) ? "已选" : "选将中"
-                            color: pveStrip.aiPicked(index + 1) ? SgsTheme.color.textGold
-                                                                : SgsTheme.color.textDim
-                            font.pixelSize: SgsTheme.font.caption
-                        }
                     }
                 }
             }
 
-            // 自绘牌背缓慢自转（240ms 步进循环；reduceMotion 静止）
-            Item {
-                id: backWrap
-                anchors.right: parent.right
-                anchors.rightMargin: SgsTheme.size("gapLg")
-                anchors.verticalCenter: parent.verticalCenter
-                width: SgsTheme.size("cardW")
-                height: SgsTheme.size("cardH")
-
-                CardBack {
-                    id: cardBack
-                    anchors.fill: parent
-                }
-                transform: Rotation {
-                    id: backRot
-                    origin.x: backWrap.width / 2
-                    origin.y: backWrap.height / 2
-                    axis { x: 0; y: 1; z: 0 }
-                    angle: 0
-                }
-                SequentialAnimation {
-                    running: !SgsTheme.reduceMotion
-                    loops: Animation.Infinite
-                    // 240ms 循环步进 × 36 = 8.64s/圈（缓慢自转）
-                    NumberAnimation {
-                        target: backRot; property: "angle"
-                        from: 0; to: 360; duration: 240 * 36
-                    }
-                }
-            }
-
-            // 普通场座位状态条（本人「你 / 选将中」、他人「N 号位 / 选将中」）。
-            // ★只服务普通场：PVE 已由上方 pveStrip 承担（7.1.3）。
-            // ★2026-11-15 复审修复：旧实现把「N 号位 · 选将中」塞进固定
-            //   `caption*6.4` 宽的单行胶囊，8 人时文字溢出边框、互相压叠，且整行
-            //   贴着 roleArea 底边把身份占位的第二行说明压住。此前因 PVE 误判
-            //   （AppUi.matchKind 恒为 pve）该分支从未被渲染，缺陷被遮住。
-            //   改为：宽度按可用区间自适应 + 两行文本 + Text 显式宽与 elide；
-            //   右界让开自绘牌背，配合 roleHint 上移，零重叠。
+            // 普通场座位状态条（同口径：座位号 + 状态圆点）。
             Row {
                 id: normalStrip
                 visible: !root.pve
-                anchors.left: parent.left
-                anchors.leftMargin: SgsTheme.size("gapLg")
-                anchors.right: backWrap.left
-                anchors.rightMargin: SgsTheme.size("gapMd")
+                anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: SgsTheme.size("gapXs")
-                spacing: SgsTheme.size("gapXs")
-                readonly property real chipW: Math.max(
-                    SgsTheme.font.caption * 3.6,
-                    (normalStrip.width
-                     - (Math.max(1, root.seatCount) - 1) * SgsTheme.size("gapXs"))
-                    / Math.max(1, root.seatCount))
-                readonly property real chipH: Math.min(SgsTheme.font.caption * 3.0,
-                                                       roleArea.height * 0.34)
+                height: SgsTheme.dp(28)
+                spacing: SgsTheme.size("gapSm")
+                readonly property real chipH: SgsTheme.dp(22)
+                readonly property real dotSize: SgsTheme.dp(6)
+
+                function seatPicked(seat) {
+                    // 「已选」态：players 更新 heroId 后自动亮起（数据驱动，不猜测）
+                    var p = gameClient.players ? gameClient.players.playerAt(seat) : ({});
+                    return p && p.heroId !== undefined && String(p.heroId).length > 0;
+                }
 
                 Repeater {
                     model: root.seatCount
                     delegate: Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
                         readonly property bool self: index === gameClient.mySeat
-                        readonly property bool picked: {
-                            // 「已选」态：players 更新 heroId 后自动亮起（数据驱动，不猜测）
-                            var p = gameClient.players.playerAt(index);
-                            return p && p.heroId !== undefined && String(p.heroId).length > 0;
-                        }
-                        width: normalStrip.chipW
+                        readonly property bool picked: normalStrip.seatPicked(index)
+                        width: seatBody.implicitWidth + SgsTheme.size("gapSm") * 2
                         height: normalStrip.chipH
                         radius: SgsTheme.radius.pill
                         color: self ? SgsTheme.color.bgControl : SgsTheme.color.bgPanel
                         border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
-                        border.color: picked ? SgsTheme.color.goldBright : SgsTheme.color.goldDim
+                        border.color: (self || picked) ? SgsTheme.color.goldBright
+                                                       : SgsTheme.color.goldDim
 
-                        Column {
+                        Row {
+                            id: seatBody
                             anchors.centerIn: parent
-                            spacing: 0
+                            spacing: SgsTheme.size("gapXs")
                             Text {
-                                width: normalStrip.chipW - 4
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
-                                text: self ? "你" : (index + 1) + " 号位"
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: self ? "你" : (index + 1) + " 号"
                                 color: self ? SgsTheme.color.goldBright : SgsTheme.color.textMain
                                 font.pixelSize: SgsTheme.font.caption
+                                font.bold: self
                             }
-                            Text {
-                                width: normalStrip.chipW - 4
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                maximumLineCount: 1
-                                text: picked ? "已选" : "选将中"
-                                color: picked ? SgsTheme.color.textGold : SgsTheme.color.textDim
-                                font.pixelSize: SgsTheme.font.caption
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: normalStrip.dotSize
+                                height: normalStrip.dotSize
+                                radius: width / 2
+                                color: picked ? SgsTheme.color.goldBright : SgsTheme.color.bgPanel
+                                border.width: 1
+                                border.color: SgsTheme.color.goldDim
                             }
                         }
                     }
@@ -345,22 +295,23 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: roleArea.bottom
+            anchors.topMargin: SgsTheme.size("gapXs")
             anchors.bottom: bottomRow.top
+            anchors.bottomMargin: SgsTheme.size("gapSm")
             candidates: root.candidates
             selected: root.selected
             onPicked: root.selected = index
             onActivated: { root.selected = index; root.confirm(); }
             onHoverHeroIdChanged: root.hoverHeroId = pickPanel.hoverHeroId
         }
-        // ---- 底部操作：确定 + 查看技能（无「取消 / 结束出牌」）----
+
+        // ---- 底部操作：居中「确定」+「查看技能」（无「取消 / 结束出牌」）----
         Row {
             id: bottomRow
-            anchors.left: parent.left
-            anchors.right: parent.right
+            anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            spacing: SgsTheme.size("gapMd")
-
-            Item { width: parent.width * 0.4; height: 1 }
+            anchors.bottomMargin: SgsTheme.size("gapMd")
+            spacing: SgsTheme.size("gapLg")
 
             GiltButton {
                 text: "确定"

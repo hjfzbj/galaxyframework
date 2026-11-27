@@ -69,7 +69,7 @@ Item {
             anchors.right: parent.right
             anchors.rightMargin: Layout.padX
             anchors.verticalCenter: parent.verticalCenter
-            size: Math.max(20, header.height - SgsTheme.size("gapXs") * 2)
+            size: SgsTheme.size("iconBtn")
             iconId: "back"
             text: "返回"
             onClicked: AppUi.closeSubPage()

@@ -278,25 +278,39 @@ void Engine::start(const std::vector<SeatInput>& seats) {
         hero_candidates_[seat] = std::vector<std::string>{hid};
     }
 
-    // ③ 进入选将期：对每个未选将座位下发 HERO_PICK（多座位同时待答，8.9.2 唯一例外）
+    // ③ 进入选将期（2026-11-24 按官方流程改为「主公先选」）：
+    //   ① 仅向主公下发 HERO_PICK；
+    //   ② 主公完成选择（或超时由系统代答）后，再向其余全部座位同时下发；
+    //   ③ 全员选完后 on_all_hero_picked() 统一亮将、发牌、开战。
+    //   多座位同时待答（8.9.2 唯一例外）仅适用于第 ② 阶段。
     hero_pick_pending_.clear();
     all_hero_picked_ = false;
+    hero_pick_all_open_ = false;
     for (int s = 0; s < d.seat_count; ++s) hero_pick_pending_.push_back(s);
-    for (int s : hero_pick_pending_) {
-        AskContext ctx;
-        ctx.ask_type = AskType::HERO_PICK;
-        ctx.decider_seat = s;
-        ctx.actor_seat = -1;
-        ctx.prompt = "pick_hero";
-        const auto it = hero_candidates_.find(s);
-        if (it != hero_candidates_.end()) ctx.candidates = it->second;
-        ctx.min_choose = 1;
-        ctx.max_choose = 1;
-        ctx.timeout_ms = cfg_.ask_time_hero_pick_ms;
-        push_ask(ctx);
+    hero_pick_lord_first_ =
+        (d.seat_count > 1 && d.lord_seat >= 0 && d.lord_seat < d.seat_count);
+    if (hero_pick_lord_first_) {
+        issue_hero_pick_ask(d.lord_seat);
+    } else {
+        hero_pick_all_open_ = true;
+        for (int s : hero_pick_pending_) issue_hero_pick_ask(s);
     }
     // ★选将期不发牌、不进入回合；on_all_hero_picked() 才是发牌与首回合的唯一入口
     started_ = false;
+}
+
+void Engine::issue_hero_pick_ask(int seat) {
+    AskContext ctx;
+    ctx.ask_type = AskType::HERO_PICK;
+    ctx.decider_seat = seat;
+    ctx.actor_seat = -1;
+    ctx.prompt = "pick_hero";
+    const auto it = hero_candidates_.find(seat);
+    if (it != hero_candidates_.end()) ctx.candidates = it->second;
+    ctx.min_choose = 1;
+    ctx.max_choose = 1;
+    ctx.timeout_ms = cfg_.ask_time_hero_pick_ms;
+    push_ask(ctx);
 }
 
 uint64_t Engine::push_ask(const AskContext& ctx) {
@@ -368,6 +382,12 @@ bool Engine::inject_hero_pick(int seat, const std::string& hero_id) {
         pa.decider_seat = seat;
         pa.ctx.ask_type = AskType::HERO_PICK;
         if (ask_popped_listener_ != nullptr) ask_popped_listener_(pa);
+    }
+    // ★主公完成选择后，才向其余座位同时下发 HERO_PICK（官方流程）
+    if (hero_pick_lord_first_ && !hero_pick_all_open_
+        && seat == state_.data_.lord_seat) {
+        hero_pick_all_open_ = true;
+        for (int s : hero_pick_pending_) issue_hero_pick_ask(s);
     }
     if (hero_pick_pending_.empty()) on_all_hero_picked();
     return true;
@@ -1096,6 +1116,8 @@ void Engine::cancel_all_asks() {
     pending_trigger_.second_stage    = 0;
     hero_pick_pending_.clear();
     trigger_suspended_               = false;
+    hero_pick_lord_first_            = false;
+    hero_pick_all_open_              = false;
     pending_judge_                   = PendingJudge{};
     judge_result_override_valid_     = false;
     judge_consumer_                  = JudgeConsumer::NONE;

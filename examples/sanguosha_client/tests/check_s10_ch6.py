@@ -477,16 +477,34 @@ def check_home_layout():
             and "tabHead.width - tabBar.width - root.filterGap * 2" in lb,
             "筛选区仍用 4dp 间距 / 预算未减页签实宽")
 
-    # ★V6-31 横幅首帧可见（复核发现两个页面截图里横幅正文全是空的）
+    # ★V6-31 横幅滚动（2026-11-23 第三次修订：从右向左进入 + 只认服务端 0x1023）
     mq = read(os.path.join(QML_DIR, "controls", "SgsMarqueeBar.qml"))
-    r.check("V6-31a/横幅首帧就有正文（不再 from: scrollArea.width 起步）",
-            "from: scrollArea.width" not in code_only(mq)
-            and "from: SgsTheme.size(\"gapSm\")" in mq
-            and "PauseAnimation" in mq,
-            "横幅仍从可视区右侧外起步，进页面先看到空条")
-    r.check("V6-31b/正文装得下则静止不滚（短公告不留空窗）",
-            "scrollArea.needScroll" in mq and "function syncMarquee()" in mq,
-            "短公告仍会滚出左边留下长时间空条")
+    #   ① 每轮从可视区右缘之外起步，匀速走到左缘之外；首帧不能"整段铺满"。
+    r.check("V6-31a/每轮从右缘外进入（首帧不铺满，行程=可视宽+正文宽）",
+            "marqueeTxt.x = scrollArea.width" in code_only(mq)
+            and "scrollAnim.from = scrollArea.width" in code_only(mq)
+            and "to: -(marqueeTxt.implicitWidth + SgsTheme.size(\"gapSm\"))" in mq
+            and "scrollArea.width <= 0" in mq,
+            "横幅仍从左端直接铺开（不是从右向左慢慢进入）")
+    #   ② 有横幅就滚：长短只影响单轮时长；滚满 repeatCount 轮收起。
+    r.check("V6-31b/有横幅就滚且滚满 N 轮收起（可配轮数/速度/总时长）",
+            "needScroll" not in code_only(mq)
+            and "property int    repeatCount" in mq
+            and "if (SgsTheme.reduceMotion)" in mq
+            and "function endPass()" in mq
+            and "function dismiss()" in mq,
+            "短横幅仍静止；或失去有限次收起能力")
+    #   ③ 横幅内容只来自服务端定时推送（0x1023），不得拿 0x1020 公告列表冒充。
+    rp_txt = read(ROOM_PAGE)
+    r.check("V6-31c/横幅只认服务端推送 bannerText（公告列表只走公告页）",
+            "readonly property string marqueeText: gameClient.bannerText" in ms
+            and "marqueeText: gameClient.bannerText" in lb
+            and "marqueeText: gameClient.bannerText" in rp_txt
+            and "seq: gameClient.bannerSeq" in ms
+            and "announcements[0]" not in ms
+            and "announcements[0]" not in lb
+            and "announcements[0]" not in rp_txt,
+            "横幅仍由客户端启动时拉取的公告列表驱动")
 
     # ★V6-32 顺带修掉的缺陷：1024 下右侧玉牌副标题被右缘切半个字
     sa = read(os.path.join(QML_DIR, "controls", "SgsSideAction.qml"))

@@ -74,7 +74,7 @@ Item {
 
         GiltIconButton {
             id: badge
-            size: Math.round(parent.height * 0.72)
+            size: SgsTheme.size("iconBtn")
             iconId: root.iconId
             text: ""                 // tooltip 交给本组件的文字，避免遮住下一枚按钮
             // 只作图标展示：root 顶层 MouseArea 会吃掉全部点击与 hover，

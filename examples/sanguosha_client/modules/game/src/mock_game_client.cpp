@@ -161,6 +161,15 @@ MockGameClient::MockGameClient(QObject* parent)
         seedDiagAsk(qEnvironmentVariableIntValue("SGS_MOCK_ASK"));
     updateSelfSeatInfo();
     chatModel_->appendSystem(QStringLiteral("欢迎来到三国杀（Mock 数据）"));
+    // ★0x1023：Mock 没有真实服务端，用 800ms 后的一次本地"推送"模拟
+    //   服务端定时下发的横幅（真实端由插件 cron 定时 broadcastGlobal）。
+    QTimer::singleShot(800, this, [this]() {
+        bannerText_ = QStringLiteral(
+            "服务器公告：本周六 20:00 开启身份局双倍积分活动，"
+            "活动期间完成三局对局可领取限定头像框。");
+        bannerSeq_ += 1;
+        emit bannerChanged();
+    });
 }
 
 QAbstractListModel* MockGameClient::roomList() const { return roomListModel_; }
@@ -865,7 +874,12 @@ void MockGameClient::refreshAnnouncements() {
         QVariantMap a;
         a[QStringLiteral("id")]        = i + 1;
         a[QStringLiteral("title")]     = QStringLiteral("Mock 公告 %1").arg(i + 1);
-        a[QStringLiteral("content")]   = QStringLiteral("这是一条用于 UI 预览的假公告。");
+        // ★2026-11-22：演示公告改为**真实长度**，让 UI 预览能覆盖横幅滚动路径
+        //   （过短的假文案永远装得下，无法验证滚动 / 有限次收起）。
+        a[QStringLiteral("content")]   = QStringLiteral(
+            "这是一条用于 UI 预览的假公告：本周六 20:00 开启身份局双倍积分活动，"
+            "活动期间完成三局对局可领取限定头像框；服务器维护时间为周日 02:00–04:00，"
+            "维护期间请勿登录，给您带来不便敬请谅解。");
         a[QStringLiteral("createdAt")] = QDateTime::currentMSecsSinceEpoch();
         items.append(a);
     }
@@ -1073,9 +1087,15 @@ QVariantList MockGameClient::heroSkills(const QString& heroId) {
         m[QStringLiteral("locked")] = sk.locked;
         m[QStringLiteral("lord")]   = sk.lord;
         m[QStringLiteral("desc")]   = QString::fromStdString(sk.desc);
+        // ★2026-11-22：主动技判定与真实技能库同口径（desc 以「出牌阶段」开头）。
+        //   服务端 SkillRow 无 kind 字段，Mock 若一律给 triggered，
+        //   GamePage 的「主动技不弹模态框」永远走不到，无法取证。
+        const QString skDesc = QString::fromStdString(sk.desc);
         m[QStringLiteral("kind")]   = sk.lord ? QStringLiteral("zhugong")
                                               : (sk.locked ? QStringLiteral("locked")
-                                                           : QStringLiteral("triggered"));
+                                                 : (skDesc.startsWith(QStringLiteral("出牌阶段"))
+                                                        ? QStringLiteral("active")
+                                                        : QStringLiteral("triggered")));
         out.push_back(m);
     }
     return out;
@@ -1624,7 +1644,12 @@ void MockGameClient::seedDiagAsk(int askType) {
 
     switch (t) {
     case 0:                                  // YES_NO
-        prompt = QStringLiteral("respond"); mn = 0; mx = 0; break;
+        // ★2026-11-22 取证开关 `SGS_MOCK_SKILL_ASK=1`：把 YES_NO 的 prompt 钉成
+        //   主动技 id（仁德），用于验证「主动技不弹模态框、改为非模态提示条 +
+        //   技能按钮高亮」。默认仍是 respond，既有取证不受影响。
+        prompt = qEnvironmentVariableIsSet("SGS_MOCK_SKILL_ASK")
+                     ? QStringLiteral("rende") : QStringLiteral("respond");
+        mn = 0; mx = 0; break;
     case 1:                                  // CHOOSE_CARD（过河拆桥：选一张牌）
         prompt = QStringLiteral("guohe");
         for (int i = 0; i < qMin(3, hand.size()); ++i) pushCard(i);
@@ -1712,7 +1737,7 @@ void MockGameClient::seedDiagAsk(int askType) {
         prompt = QStringLiteral("guicai");
         for (int i = 0; i < qMin(3, hand.size()); ++i) pushCard(i);
         break;
-    case 17: {                               // HERO_PICK（整页 HeroPickPage 承载）
+    case 17: {                               // HERO_PICK（对局页内选将对话框承载）
         prompt = QStringLiteral("pick_hero"); mn = 1; mx = 1;
         // ★第 13 章 EXP-02：候选池必须来自权威 heroCatalog（含数据目录新增包）。
         //   有新增包时优先列出（保证「加包即出现在选将候选」可被取证）；
@@ -1729,6 +1754,19 @@ void MockGameClient::seedDiagAsk(int askType) {
         if (ids.isEmpty())
             for (int i = 0; i < 5; ++i) ids << QString::fromUtf8(kFakeHero[i]);
         for (int i = 0; i < ids.size() && i < 5; ++i) heroes.append(ids.at(i));
+        // ★2026-11-24 官方选将流程：对话框需要身份 / 主公已选武将。
+        //   `SGS_MOCK_ROLE=2` 可钉成反贼（取非主公双列布局证据）；缺省按本人假座位身份。
+        const int mockRole = qEnvironmentVariableIsSet("SGS_MOCK_ROLE")
+                                 ? qEnvironmentVariableIntValue("SGS_MOCK_ROLE")
+                                 : kFakeRole[0];
+        const int lordSeat = (mockRole == 0) ? mySeat_
+                                             : int((mySeat_ + 1) % qMax(2, playerCount_));
+        ask[QStringLiteral("self_role")]      = mockRole;
+        ask[QStringLiteral("lord_seat")]      = lordSeat;
+        ask[QStringLiteral("lord_hero_id")]   =
+            (mockRole == 0) ? QString()
+                            : QString::fromUtf8(kFakeHero[lordSeat % 8]);
+        ask[QStringLiteral("hero_pick_phase")] = (mockRole == 0) ? 1 : 2;
         break;
     }
     case 18:                                 // TRUSTEE_CONFIRM（托管确认）

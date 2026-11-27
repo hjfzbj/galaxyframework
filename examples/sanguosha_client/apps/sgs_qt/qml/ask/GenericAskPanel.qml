@@ -38,6 +38,7 @@ AskPanelBase {
 
         // 未知类型只做展示：显式标注走了兜底面板，便于真机核对时一眼认出（V9-5）
         Text {
+            id: label
             width: parent.width
             text: "未登记类型 " + root.askType + "：通用面板（options × " + root.opts.length + "）"
             color: SgsTheme.color.textDim
@@ -45,41 +46,59 @@ AskPanelBase {
             elide: Text.ElideRight
         }
 
-        ListView {
-            id: list
+        Item {
             width: parent.width
-            height: Math.max(0, parent.height - SgsTheme.font.caption * 1.8)
-            clip: true
-            model: root.opts
-            boundsBehavior: Flickable.StopAtBounds
-            spacing: SgsTheme.size("gapXs")
+            // ★按标签**实测高度**扣减（原先按 caption*1.8 预留，白扔 ~8px，
+            //   1280×800 下第 3 项正好压到金框内边被裁掉）。
+            height: Math.max(0, parent.height - label.height - parent.spacing)
 
-            delegate: Rectangle {
-                readonly property bool on: root.picked.indexOf(index) >= 0
-                width: list.width
-                height: SgsTheme.font.body * 1.9
-                radius: SgsTheme.radius.sm
-                color: on ? SgsTheme.color.bgControl : "transparent"
-                border.width: on ? Math.max(1, Math.round(SgsTheme.size("borderThin"))) : 0
-                border.color: SgsTheme.color.goldBright
+            ListView {
+                id: list
+                anchors.fill: parent
+                clip: true
+                model: root.opts
+                boundsBehavior: Flickable.StopAtBounds
+                spacing: SgsTheme.size("gapXs")
 
-                Text {
-                    anchors.left: parent.left
-                    anchors.leftMargin: SgsTheme.size("gapSm")
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - SgsTheme.size("gapSm") * 2
-                    text: root.optionText(modelData, index)
-                    color: parent.on ? SgsTheme.color.textGold : SgsTheme.color.textMain
-                    font.pixelSize: SgsTheme.font.caption
-                    elide: Text.ElideRight
+                delegate: Rectangle {
+                    readonly property bool on: root.picked.indexOf(index) >= 0
+                    width: list.width
+                    // ★行高压到 1.6·body：浮层内容区实测只有 ~80px（1280×800 下的
+                    //   中央区 1024×476），1.9 时第 3 项被视口整行裁掉。
+                    //   超过 3 项由右侧滚动条提示可滚（9.1「超出即滚动」，不再静默裁切）。
+                    height: SgsTheme.font.body * 1.6
+                    radius: SgsTheme.radius.sm
+                    color: on ? SgsTheme.color.bgControl : "transparent"
+                    border.width: on ? Math.max(1, Math.round(SgsTheme.size("borderThin"))) : 0
+                    border.color: SgsTheme.color.goldBright
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: SgsTheme.size("gapSm")
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - SgsTheme.size("gapSm") * 2
+                        text: root.optionText(modelData, index)
+                        color: parent.on ? SgsTheme.color.textGold : SgsTheme.color.textMain
+                        font.pixelSize: SgsTheme.font.caption
+                        elide: Text.ElideRight
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        enabled: !root.timedOut
+                        onClicked: root.toggleIndex(index)
+                    }
                 }
+            }
 
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    enabled: !root.timedOut
-                    onClicked: root.toggleIndex(index)
-                }
+            // 溢出时必须看得见「还有选项」（3.8.5 自绘滚动条；未溢出时自动隐藏）
+            SgsScrollBar {
+                flickable: list
+                vertical: true
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
             }
         }
     }

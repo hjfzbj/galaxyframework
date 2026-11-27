@@ -225,10 +225,11 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         viewportH: root.height
-        marqueeText: gameClient.announcements && gameClient.announcements.length > 0
-                     ? ("〈" + String(gameClient.announcements[0].title) + "〉｜"
-                        + String(gameClient.announcements[0].content))
-                     : "欢迎来到三国杀"
+        // ★横幅只来自服务端主动推送（0x1023）；公告页仍是 0x1020 主动拉取
+        marqueeText: gameClient.bannerText
+        marqueeSeq: gameClient.bannerSeq
+        marqueeRepeat: gameClient.bannerRepeat
+        marqueeSpeed: gameClient.bannerSpeed
         onSettingsClicked: AppUi.openSubPage(Route.PAGES.settings)
         onMarqueeClicked: AppUi.openSubPage(Route.PAGES.announce)
         onBackRequested: root.requestLeave()

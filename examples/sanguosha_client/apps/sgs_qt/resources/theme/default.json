@@ -117,7 +117,12 @@
     "fxStep": 400,
     "switch": 120,
     "sceneFade": 300,
-    "marqueeSpeed": 40
+    "marqueeSpeed": 90
+  },
+  "announce": {
+    "bannerRepeat": 3,
+    "bannerDwellMs": 2200,
+    "bannerMaxMs": 90000
   },
   "timing": {
     "matchMinShowMs": 900
@@ -143,6 +148,7 @@
     "barHeight": 6,
     "timerBarHeight": 5,
     "badgeSize": 18,
+    "iconBtn": 32,
     "markSize": 14,
     "equipSlotW": 26,
     "equipSlotH": 26,

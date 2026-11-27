@@ -95,6 +95,8 @@ constexpr quint16 kMsgQueryProfile    = 0x1002;
 constexpr quint16 kMsgChangeNickname  = 0x1004;
 constexpr quint16 kMsgAnnounceList    = 0x1020;
 constexpr quint16 kMsgAnnounceChanged = 0x1022;
+// ★0x1023：服务端定时下发的横幅（与 0x1020/0x1022 公告列表是两套机制）
+constexpr quint16 kMsgBannerPush      = 0x1023;
 constexpr quint16 kMsgGetModeInfo     = 0x1040;
 constexpr quint16 kMsgDebugEndGame    = 0x104A;
 constexpr quint16 kMsgKickPlayer      = 0x104E;
@@ -718,6 +720,12 @@ GameClient::GameClient(QObject* parent) : QObject(parent) {
 
     matchTimer_ = new QTimer(this);
     matchTimer_->setInterval(1000);
+    // ★0x1023 横幅到期自动清除（服务端给的 duration_ms；0 = 由客户端横幅自身收起）
+    bannerClearTimer_ = new QTimer(this);
+    bannerClearTimer_->setSingleShot(true);
+    connect(bannerClearTimer_, &QTimer::timeout, this, [this]() {
+        applyBannerPush(QString(), 0, 0, 0);
+    });
     connect(matchTimer_, &QTimer::timeout, this, [this]() {
         if (!inMatch_) { matchTimer_->stop(); return; }
         ++matchWaitSec_;
@@ -2081,6 +2089,7 @@ void GameClient::onMessage(quint16 msgId, const QByteArray& p) {
     case kMsgDevPing:         onDevPingRsp(p); break;
     // ---- P-10：推送 ----
     case kMsgAnnounceChanged: onAnnouncementChangedPush(p); break;
+    case kMsgBannerPush:      onBannerPush(p); break;
     case kMsgLeaderboardRefresh: onLeaderboardRefreshedPush(p); break;
     case kMsgGameLogPush:     onGameLogPush(p); break;
     // ---- 竞技场（S8 协议；客户端按 11.3 冻结契约实现）----
@@ -2148,8 +2157,12 @@ void GameClient::applyStart(const QByteArray& p) {
     }
     // ★GameStartPush 入帧：录像缺它就没有初始态，回放从第一帧起 fp 漂移。
     recordFrame(kMsgGameStart, p);
+    // ★2026-11-24 官方流程：GameStartPush 在选将开始前到达（座位/身份先亮出），
+    //   选将完成由 GameStart 事件收口；回放没有选将阶段，直接视为完成。
+    heroPickDone_ = replayActive_;
 
     if (!replaySilent_) {
+        emit heroPickDoneChanged();
         emit gameStateChanged();
         if (!wasInRoom) emit roomStateChanged();
         emit roomInfoUpdated();
@@ -2209,6 +2222,12 @@ void GameClient::applyEvent(const QByteArray& p) {
             handChanged = true;
         }
         if (handChanged && !replaySilent_) setSelfHand(selfHand_);
+        // ★2026-11-24 官方流程：GameStart（timing=game_start）= 全员选将完成、
+        //   武将同时亮出、正式开战。UI 的选将浮层/等待条与开局身份提示据此收口。
+        if (!heroPickDone_ && e.type == sgs::EventType::GameStart) {
+            heroPickDone_ = true;
+            if (!replaySilent_) emit heroPickDoneChanged();
+        }
 
         // ★G-04：座位表此前只在 GameStart / Snapshot / SeatState 三处刷新，
         //   伤害、装备变动、横置翻面、亮身份在座位行上**完全不刷新**。
@@ -2410,6 +2429,18 @@ void GameClient::applySnapshot(const QByteArray& p) {
         refreshPlayersFromState();
         refreshSelfSeatInfo();
     }
+    // ★2026-11-24：重连快照可能落在选将期。只要已有任一武将（主公已选）就视为
+    //   选将推进中；否则保持「等待主公选将」。进行中的 Ask 由随后的 AskState 补回。
+    {
+        bool anyHero = false;
+        for (const auto& pl : state_->data_.players) {
+            if (!pl.hero_id().empty()) { anyHero = true; break; }
+        }
+        if (anyHero != heroPickDone_) {
+            heroPickDone_ = anyHero;
+            if (!replaySilent_) emit heroPickDoneChanged();
+        }
+    }
 
     lastStateFp_ = state_->fingerprint64();
     const QByteArray fp = fld_bytes(p, 8);
@@ -2543,7 +2574,9 @@ void GameClient::softWarnUnverifiable(int askType, int seat) {
 void GameClient::onAsk(const QByteArray& p) {
     // AskPush{1=ask_seq 2=ask_type 3=decider_seat 4=actor_seat 5=prompt
     //         6=AskOption 7=min_choose 8=max_choose 9=timeout_ms
-    //         10=target_min 11=target_max 12=depth 13=hero_candidates}
+    //         10=target_min 11=target_max 12=depth 13=hero_candidates
+    //         14=self_role 15=lord_seat 16=lord_hero_id 17=hero_pick_phase
+    //         （14..17 仅 HERO_PICK 填值；见 2026-11-24 官方选将流程）}
     int64_t seq = 0, atype = 0, dseat = 0, aseat = -1;
     fld_i64(p, 1, &seq); fld_i64(p, 2, &atype); fld_i64(p, 3, &dseat);
     // ★G-02：actor_seat（发起者）。响应类面板必须显示"谁对你用了什么"，
@@ -2603,6 +2636,18 @@ void GameClient::onAsk(const QByteArray& p) {
     QVariantList heroes;
     for (const QByteArray& h : fld_all_bytes(p, 13)) heroes.push_back(QString::fromUtf8(h));
     m[QStringLiteral("hero_candidates")] = heroes;
+    // ★2026-11-24 官方选将流程：HERO_PICK 携带身份 / 主公座位 / 主公已选武将 / 阶段。
+    //   四个键恒齐全（缺省 255 / -1 / 空串 / 0），QML 端可直接绑定。
+    int64_t hv = 0;
+    m[QStringLiteral("self_role")] = 255;
+    if (fld_i64(p, 14, &hv)) m[QStringLiteral("self_role")] = int(hv);
+    hv = 0;
+    m[QStringLiteral("lord_seat")] = -1;
+    if (fld_i64(p, 15, &hv)) m[QStringLiteral("lord_seat")] = int(hv);
+    m[QStringLiteral("lord_hero_id")] = fld_str(p, 16);
+    hv = 0;
+    m[QStringLiteral("hero_pick_phase")] = 0;
+    if (fld_i64(p, 17, &hv)) m[QStringLiteral("hero_pick_phase")] = int(hv);
     currentAsk_ = m;
     recordFrame(kMsgAskPush, p);
     emit askReceived(currentAsk_);
@@ -3465,6 +3510,27 @@ void GameClient::onAnnouncementChangedPush(const QByteArray& p) {
     fld_u64(p, 1, &rev); fld_i64(p, 2, &n);
     emit announcementChanged(quint32(rev), int(n));
     if (loggedIn_) refreshAnnouncements();
+}
+void GameClient::onBannerPush(const QByteArray& p) {
+    // BannerPush{1=banner_id 2=text 3=duration_ms 4=repeat 5=speed_px_s}
+    // ★服务端定时下发的一次全局横幅；与 0x1020 公告列表互不影响。
+    uint64_t id = 0; int64_t dur = 0; int64_t rep = 0; int64_t spd = 0;
+    fld_u64(p, 1, &id);
+    (void)id;   // banner_id 仅用于服务端去重，客户端以"收到即新通知"为准
+    const QString text = fld_str(p, 2);
+    fld_i64(p, 3, &dur); fld_i64(p, 4, &rep); fld_i64(p, 5, &spd);
+    applyBannerPush(text, int(rep), int(spd), int(dur));
+}
+void GameClient::applyBannerPush(const QString& text, int repeat, int speed,
+                                 int durationMs) {
+    if (bannerClearTimer_) bannerClearTimer_->stop();
+    bannerSeq_ += 1;
+    bannerText_ = text;
+    bannerRepeat_ = repeat;
+    bannerSpeed_ = speed;
+    // duration_ms 是"到点必须消失"的兜底：与滚动轮数取先到者
+    if (!text.isEmpty() && durationMs > 0) bannerClearTimer_->start(durationMs);
+    emit bannerChanged();
 }
 void GameClient::onLeaderboardRefreshedPush(const QByteArray& p) {
     // LeaderboardRefreshedPush{1=etag 2=board_name 3=entry_count 4=refreshed_at}

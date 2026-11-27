@@ -97,6 +97,13 @@ void write_ask(protozero::pbf_writer& w, uint32_t tag, const AskPush& a) {
     if (a.target_max) sub.add_int32(11, a.target_max);
     if (a.depth) sub.add_uint32(12, a.depth);
     for (const auto& h : a.hero_candidates) sub.add_string(13, h);
+    // ★2026-11-24 官方选将流程（快照内的 pending_ask 也必须带同样字段）
+    // ★2026-11-24：HERO_PICK 的 self_role 允许为 0（主公），不能用「非 0 才写」，
+    //   否则主公选将时客户端拿到默认 255（身份未知）。
+    if (a.self_role || a.hero_pick_phase) sub.add_uint32(14, a.self_role);
+    if (a.lord_seat >= 0) sub.add_int32(15, a.lord_seat);
+    if (!a.lord_hero_id.empty()) sub.add_string(16, a.lord_hero_id);
+    if (a.hero_pick_phase) sub.add_uint32(17, a.hero_pick_phase);
 }
 
 void write_event(protozero::pbf_writer& w, uint32_t tag, const EventPush& e) {
@@ -193,6 +200,11 @@ bool encode_ask_push(const AskPush& in, std::vector<uint8_t>* out) {
             if (in.target_max) w.add_int32(11, in.target_max);
             if (in.depth) w.add_uint32(12, in.depth);
             for (const auto& h : in.hero_candidates) w.add_string(13, h);
+            // ★2026-11-24 官方选将流程（与 write_ask 同口径，出站必须下发）
+            if (in.self_role || in.hero_pick_phase) w.add_uint32(14, in.self_role);
+            if (in.lord_seat >= 0) w.add_int32(15, in.lord_seat);
+            if (!in.lord_hero_id.empty()) w.add_string(16, in.lord_hero_id);
+            if (in.hero_pick_phase) w.add_uint32(17, in.hero_pick_phase);
         }
         out->assign(buf.begin(), buf.end());
     } catch (...) { return false; }

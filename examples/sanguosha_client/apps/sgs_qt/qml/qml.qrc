@@ -44,6 +44,7 @@
     <file>components/CardFrame.qml</file>
     <file>components/CardBack.qml</file>
     <file>components/HeroSilhouette.qml</file>
+    <file>components/HeroPickDialog.qml</file>
     <file>components/ArenaSoonPanel.qml</file>
     <file>components/TurnRing.qml</file>
     <file>components/TargetHighlight.qml</file>

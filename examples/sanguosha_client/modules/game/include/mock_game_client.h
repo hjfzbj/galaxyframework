@@ -59,6 +59,8 @@ class MockGameClient : public QObject {
     Q_PROPERTY(int  matchWaitSec READ matchWaitSec NOTIFY matchStateChanged)
     // —— 对局 ——
     Q_PROPERTY(bool inGame READ inGame NOTIFY gameStateChanged)
+    // ★2026-11-24：与 GameClient 同签名（新选将流程）；Mock 默认已选完。
+    Q_PROPERTY(bool heroPickDone READ heroPickDone NOTIFY heroPickDoneChanged)
     Q_PROPERTY(int  mySeat READ mySeat NOTIFY selfSeatUpdated)
     Q_PROPERTY(QVariantMap selfSeatInfo READ selfSeatInfo NOTIFY selfSeatUpdated)
     Q_PROPERTY(HandCardsModel* handCards READ handCards NOTIFY handCardsUpdated)
@@ -92,6 +94,11 @@ class MockGameClient : public QObject {
     // —— 排行榜/公告/聊天 ——
     Q_PROPERTY(QAbstractListModel* leaderboard READ leaderboard NOTIFY leaderboardUpdated)
     Q_PROPERTY(QVariantList announcements READ announcements NOTIFY announcementsUpdated)
+    // ★0x1023：Mock 在启动后模拟一次服务端定时推送（与 0x1020 公告列表无关）
+    Q_PROPERTY(QString bannerText READ bannerText NOTIFY bannerChanged)
+    Q_PROPERTY(int bannerSeq READ bannerSeq NOTIFY bannerChanged)
+    Q_PROPERTY(int bannerRepeat READ bannerRepeat NOTIFY bannerChanged)
+    Q_PROPERTY(int bannerSpeed READ bannerSpeed NOTIFY bannerChanged)
     Q_PROPERTY(ChatListModel* chatMessages READ chatMessages NOTIFY chatReceived)
     Q_PROPERTY(bool recordEnabled READ recordEnabled WRITE setRecordEnabled NOTIFY recordEnabledChanged)
     // 兼容既有无头流程的属性（新增，不删）
@@ -118,6 +125,7 @@ public:
     bool inMatch() const { return inMatch_; }
     int  matchWaitSec() const { return matchWaitSec_; }
     bool inGame()    const { return inGame_; }
+    bool heroPickDone() const { return heroPickDone_; }
     int  mySeat()    const { return mySeat_; }
     QVariantMap selfSeatInfo() const { return selfSeatInfo_; }
     HandCardsModel* handCards() const { return handCardsModel_; }
@@ -131,6 +139,10 @@ public:
     int  pveResult() const { return lastPveResult_; }         // ★G-15 同步
     QAbstractListModel* leaderboard() const;
     QVariantList announcements() const { return announcements_; }
+    QString bannerText() const { return bannerText_; }
+    int bannerSeq() const { return bannerSeq_; }
+    int bannerRepeat() const { return bannerRepeat_; }
+    int bannerSpeed() const { return bannerSpeed_; }
     ChatListModel* chatMessages() const { return chatModel_; }
     bool recordEnabled() const { return recordEnabled_; }
     Q_INVOKABLE QString recordDir() const { return recordDir_; }   // 与 GameClient 同契约
@@ -297,6 +309,7 @@ signals:
     void ownerChanged(int ownerSeat, bool isSelf);
     void matchStateChanged();
     void gameStateChanged();
+    void heroPickDoneChanged();
     void selfSeatUpdated();
     void handCardsUpdated();
     void askReceived(QVariant ask);
@@ -311,6 +324,7 @@ signals:
     void gameOver(QVariant result);
     void leaderboardUpdated();
     void announcementsUpdated();
+    void bannerChanged();            // ★0x1023：Mock 模拟服务端定时横幅
     void chatReceived(QVariant msg);
     void recordEnabledChanged();
     void errorOccurred(int code, QString msg);
@@ -389,6 +403,7 @@ private:
     bool loggedIn_  = false;
     bool inRoom_    = false;
     bool inGame_    = false;
+    bool heroPickDone_ = true;   // Mock：页面演示默认已过选将期
     bool inMatch_   = false;
     bool allReady_  = false;
     bool isOwner_   = false;
@@ -420,6 +435,11 @@ private:
     QVariantMap askState_;                  // ★C-06：脱敏假展示态
     quint32 askTimeMsDefault_ = 15000;     // ★C-04：缺省 15000，与 GameClient 一致
     QVariantList announcements_;
+    // ★0x1023：模拟服务端定时推送的横幅（与公告列表是两套机制）
+    QString bannerText_;
+    int bannerSeq_ = 0;
+    int bannerRepeat_ = 3;
+    int bannerSpeed_ = 90;
     QString lastAnswerCode_;
 
     QTimer tick_;

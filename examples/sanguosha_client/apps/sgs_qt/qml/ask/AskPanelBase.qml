@@ -71,8 +71,9 @@ Item {
                 font.pixelSize: SgsTheme.font.caption
             }
 
-            // 9.3 第 7 条：depth>0 是嵌套询问 —— 本层以浮层叠加显示并显式标出层级，
-            //   绝不覆盖式替换（否则玩家丢失上层上下文）。
+            // 9.3 第 7 条：depth>0 是嵌套询问 —— 只渲染**栈顶** Ask 并显式标出层级。
+            //   不保留已失效的上层面板：服务端任何时刻只受理栈顶应答，
+            //   留着旧面板会诱导玩家操作已经无效的选项。
             Text {
                 id: nestText
                 visible: root.nested > 0

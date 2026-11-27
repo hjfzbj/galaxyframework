@@ -234,10 +234,11 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         viewportH: root.height
-        marqueeText: gameClient.announcements && gameClient.announcements.length > 0
-                     ? ("〈" + String(gameClient.announcements[0].title) + "〉｜"
-                        + String(gameClient.announcements[0].content))
-                     : "欢迎来到三国杀"
+        // ★横幅只来自服务端主动推送（0x1023）；公告页仍是 0x1020 主动拉取
+        marqueeText: gameClient.bannerText
+        marqueeSeq: gameClient.bannerSeq
+        marqueeRepeat: gameClient.bannerRepeat
+        marqueeSpeed: gameClient.bannerSpeed
         onSettingsClicked: AppUi.openSubPage(Route.PAGES.settings)
         // ★返回首页 ≠ 退出登录：只清大厅两个 UI 本地态（4.5.3 B）
         onHomeClicked: {
@@ -298,7 +299,7 @@ Item {
                 }
                 GiltIconButton {
                     anchors.verticalCenter: parent.verticalCenter
-                    size: SgsTheme.size("badgeSize") * 1.5
+                    size: SgsTheme.size("iconBtn")
                     iconId: "search"
                     text: "搜索"
                     onClicked: root.applySearch()
@@ -839,7 +840,7 @@ Item {
         GiltIconButton {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            size: parent.height
+            size: SgsTheme.size("iconBtn")
             iconId: "chat"
             text: root.chatOpen ? "收起世界聊天" : "世界聊天"
             selected: root.chatOpen
@@ -963,7 +964,7 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: SgsTheme.size("gapXs")
                     anchors.verticalCenter: parent.verticalCenter
-                    size: parent.height - SgsTheme.size("gapXs")
+                    size: SgsTheme.size("iconBtn")
                     iconId: "collapse"
                     text: "收起聊天"
                     onClicked: root.chatOpen = false

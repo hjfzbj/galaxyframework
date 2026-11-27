@@ -327,7 +327,10 @@ uint64_t GalaxyServiceImpl::scheduleCronJob(const std::string& cronExpr) {
         }
         // Fire onCronJob on the global strand (section 6.2: the hook runs
         // strand-safe; the timer callback runs on io_context[0]).
-        std::uint64_t jobId = state->current_arm_id.load(
+        // ★回传**对外稳定**的 jobId（首次 arm id），不是当前 arm id：
+        //   重挂时 current_arm_id 会换成新 timer id，若回传它，插件按
+        //   scheduleCronJob 返回值比对就会从第二次触发起全部失配。
+        std::uint64_t jobId = state->job_id.load(
             std::memory_order_relaxed);
         deps_.session_manager.post_to_global_strand(
             [weakToken, jobId, this]() {
@@ -386,6 +389,7 @@ uint64_t GalaxyServiceImpl::scheduleCronJob(const std::string& cronExpr) {
         return 0;
     }
     state->current_arm_id.store(jobId, std::memory_order_release);
+    state->job_id.store(jobId, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(cron_mutex_);
         cron_jobs_[jobId] = state;

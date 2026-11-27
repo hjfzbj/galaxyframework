@@ -25,6 +25,16 @@ Item {
     // ★11.2「回放中结束」：帧源播完后显示「回放结束」浮层。
     //   `--replay-ended` 是本章取证口（只改"先看哪一态"，不写业务状态）。
     property bool ended: false
+    // ★第 10 章 M10-11 诊断：--replay-autoplay 时只自动播一次（2× 速度）
+    property bool autoPlayed: false
+    function maybeAutoPlay() {
+        if (typeof startupReplayAutoplay !== "boolean" || !startupReplayAutoplay) return;
+        if (root.autoPlayed || !gameClient.replayActive) return;
+        if (gameClient.replayFinished) return;
+        root.autoPlayed = true;
+        gameClient.replaySetSpeed(2.0);
+        gameClient.replayPlay();
+    }
     function finishReplay() {
         root.ended = true;
     }
@@ -78,6 +88,7 @@ Item {
             if (!gameClient.replayActive || gameClient.replayFile !== want)
                 gameClient.openReplay(want);
         }
+        Qt.callLater(root.maybeAutoPlay);
     }
 
     // 播完 → 结束浮层（帧源自然结束，或用户已在最后一帧）
@@ -86,6 +97,7 @@ Item {
         function onReplayFinishedChanged() {
             if (gameClient.replayFinished) root.finishReplay();
         }
+        function onReplayActiveChanged() { root.maybeAutoPlay(); }
     }
 
     // ---- 底部承载：复用对局页四区（不复制几何）----
@@ -144,7 +156,7 @@ Item {
 
             GiltIconButton {
                 anchors.verticalCenter: parent.verticalCenter
-                size: Math.max(20, row1.height - SgsTheme.size("gapXs"))
+                size: SgsTheme.size("iconBtn")
                 iconId: "back"
                 text: "返回"
                 onClicked: root.leaveReplay()

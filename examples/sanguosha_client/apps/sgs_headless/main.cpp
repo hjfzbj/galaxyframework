@@ -66,6 +66,8 @@ bool loadGameData(std::string* err) {
 //   ★另增第七种 wait_ms（S10 第 2 章 V2-5 人工项专用）：保持连接、不作答、
 //     不启动 AutoPlayDriver 地等待 ms 毫秒，用于观察服务端 0x1110 AskTimeoutPush。
 //     期间 onAsk 只 stash 不应答；到点后继续下一步（最后一步则正常 script_done）。
+//   ★S10 第 6 章另增 wait_banner：等服务端 cron 下发的 0x1023 定时横幅，
+//     收到后打印 `banner seq=... text=...` 事实行（客户端不会启动即补发）。
 //   另保留旧的"直接应答 Ask"步骤（无 action 字段的 {ask_type,indices,...}）。
 class ScriptDriver : public QObject {
 public:
@@ -122,6 +124,13 @@ public:
                 [this](bool ok, int code, const QString& reason) {
             slog("room_config_updated ok=%d code=%d reason=%s\n",
                  ok ? 1 : 0, code, qPrintable(reason));
+        });
+        // ★0x1023：服务端定时横幅（与 0x1020 公告列表是两套机制）。
+        //   收到即打印事实行，供 `wait_banner` 剧本步骤与验收脚本 grep。
+        connect(client_, &GameClient::bannerChanged, this, [this]() {
+            slog("banner seq=%d repeat=%d speed=%d text=%s\n",
+                 client_->bannerSeq(), client_->bannerRepeat(), client_->bannerSpeed(),
+                 qPrintable(client_->bannerText()));
         });
         connect(client_, &GameClient::playerKicked, this,
                 [this](bool ok, int code, const QString& reason) {
@@ -250,6 +259,19 @@ private:
             });
             if (autoReg) client_->loginOrRegister(user, pwd);
             else         client_->login(user, pwd);
+        } else if (action == QStringLiteral("wait_banner")) {
+            // ★0x1023：等服务端 cron 命中的定时横幅。客户端**不会**在启动时
+            //   自行补发横幅，所以这一步只能等到服务端真正广播的那一刻。
+            if (!client_->bannerText().isEmpty()) { runStep(i + 1); return; }
+            armTimeout(action);
+            auto conn = std::make_shared<QMetaObject::Connection>();
+            *conn = connect(client_, &GameClient::bannerChanged, this,
+                            [this, conn, i]() {
+                if (client_->bannerText().isEmpty()) return;
+                QObject::disconnect(*conn);
+                if (timer_ != nullptr) timer_->stop();
+                runStep(i + 1);
+            });
         } else if (action == QStringLiteral("pve_create")) {
             const int seats = s.value(QStringLiteral("seat_count")).toInt(expectPlayers_);
             const int pts   = s.value(QStringLiteral("play_time_sec")).toInt(playTimeSec_);
@@ -1208,10 +1230,23 @@ int main(int argc, char* argv[]) {
     QObject::connect(&client, &GameClient::gameStateChanged, [&]() {
         slog("game_state in_game=%d\n", int(client.inGame()));
     });
+    // ★2026-11-24：全员选将完成（GameStart 事件）→ 客户端收口选将浮层，正式开战。
+    QObject::connect(&client, &GameClient::heroPickDoneChanged, [&]() {
+        slog("hero_pick_done=%d\n", int(client.heroPickDone()));
+    });
     QObject::connect(&client, &GameClient::askReceived, [](const QVariant& a) {
         const QVariantMap m = a.toMap();
         slog("ask type=%d seq=%lld\n", m.value(QStringLiteral("type")).toInt(),
              (long long)m.value(QStringLiteral("seq")).toLongLong());
+        // ★2026-11-24 官方选将流程：HERO_PICK 的身份 / 主公 / 阶段证据行。
+        //   phase=1 主公选将，phase=2 其余玩家选将；lord_hero 非空即「主公已选择」。
+        if (m.value(QStringLiteral("type")).toInt() == 17) {
+            slog("ask_role self_role=%d lord_seat=%d lord_hero=%s phase=%d\n",
+                 m.value(QStringLiteral("self_role"), 255).toInt(),
+                 m.value(QStringLiteral("lord_seat"), -1).toInt(),
+                 qPrintable(m.value(QStringLiteral("lord_hero_id")).toString()),
+                 m.value(QStringLiteral("hero_pick_phase")).toInt());
+        }
         // ★S-16 / V7-7：选将询问里的候选池是「禁将 + 点将」唯一可外部观测的落点。
         //   判据：候选池里 **不含** 被禁武将、**含** 点将武将（点将只在主公座位注入）。
         if (m.contains(QStringLiteral("hero_candidates"))) {

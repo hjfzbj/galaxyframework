@@ -1,6 +1,6 @@
 // qml/ask/AskOptionsPanel.qml —— AskType 4 CHOOSE_OPTIONS（方案书 9.2 第 4 行）
 //
-// ★服务端产生点：【耀武】【刚烈】【反间】【观星】+ 武器技（6 处）。
+// ★服务端产生点：【耀武】【刚烈】【反间】【观星】+ 武器技（5 处，不含注释/比较）。
 // ★交互：多选项单击即应答；回传 **option_id**（9.3 第 2 条），不是数组下标 ——
 //   隐藏信息场景下服务端 option_id 可能不连续，用下标会答错选项。
 // ★option_label 是英文 key，必须经 i18n.js 映射（服务端明文不下发中文）。
@@ -28,40 +28,55 @@ AskPanelBase {
         return "第 " + (i + 1) + " 项";
     }
 
-    ListView {
-        id: list
+    Item {
         anchors.fill: parent
-        clip: true
-        model: root.opts
-        boundsBehavior: Flickable.StopAtBounds
-        spacing: SgsTheme.size("gapXs")
 
-        delegate: Rectangle {
-            width: list.width
-            height: SgsTheme.font.body * 2
-            radius: SgsTheme.radius.sm
-            color: SgsTheme.color.bgControl
-            border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
-            border.color: SgsTheme.color.goldDim
-            opacity: root.timedOut ? SgsTheme.alpha.disabled : 1.0
+        ListView {
+            id: list
+            anchors.fill: parent
+            clip: true
+            model: root.opts
+            boundsBehavior: Flickable.StopAtBounds
+            spacing: SgsTheme.size("gapXs")
 
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: SgsTheme.size("gapSm")
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - SgsTheme.size("gapSm") * 2
-                text: root.optionText(modelData, index)
-                color: SgsTheme.color.textMain
-                font.pixelSize: SgsTheme.font.caption
-                elide: Text.ElideRight
+            delegate: Rectangle {
+                width: list.width
+                height: SgsTheme.font.body * 2
+                radius: SgsTheme.radius.sm
+                color: SgsTheme.color.bgControl
+                border.width: Math.max(1, Math.round(SgsTheme.size("borderThin")))
+                border.color: SgsTheme.color.goldDim
+                opacity: root.timedOut ? SgsTheme.alpha.disabled : 1.0
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: SgsTheme.size("gapSm")
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - SgsTheme.size("gapSm") * 2
+                    text: root.optionText(modelData, index)
+                    color: SgsTheme.color.textMain
+                    font.pixelSize: SgsTheme.font.caption
+                    elide: Text.ElideRight
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    enabled: !root.timedOut
+                    onClicked: root.submit(AskAnswer.optionAnswer(root.ask, index))
+                }
             }
+        }
 
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                enabled: !root.timedOut
-                onClicked: root.submit(AskAnswer.optionAnswer(root.ask, index))
-            }
+        // ★选项最多 6 项而浮层内容区只有 ~80px（1024×476 中央区实测），
+        //   没有滚动条时第 3 项起被静默裁掉（玩家不知道还能滚）。3.8.5 自绘条，
+        //   未溢出自动隐藏。
+        SgsScrollBar {
+            flickable: list
+            vertical: true
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
         }
     }
 }

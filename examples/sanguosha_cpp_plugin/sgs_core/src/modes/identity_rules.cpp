@@ -205,87 +205,40 @@ private:
     std::map<int, IdentityRow> identity_table_;   // ★P2-1：配置注入的身份配比表
 };
 
-// PVE 人机对战（identity_pve）：1 真人（主公，固定 seat 0）+ N−1 AI（反贼）。
-// 与身份局的差异全在本文件内，engine/session 无分支。
+// PVE 人机对战（identity_pve）：真人 + N−1 AI，**身份随机**（配置驱动）。
+// ★2026-11-22 修复（用户实测：身份永远是主公）：
+//   旧实现把 seat 0 硬编码为主公、其余全反贼，完全忽略
+//   `sanguosha_rooms.json → identity_pve.identity_table`（该表本来就是标准身份配比）。
+//   现改为委托 IdentityRules 的同一套身份逻辑，仅保留 `ai_seats_enabled = true`。
+//   → 真人可能是主公 / 忠臣 / 反贼 / 内奸，主公可能由 AI 担任；
+//     主公技武将池、主公 +1 体力、内奸胜负判定与身份局完全同口径。
 class PveRules : public IModeRules {
 public:
-    explicit PveRules(int lord_choice) : lord_choice_(lord_choice) {}
+    PveRules(int lord_choice, const std::map<int, IdentityRow>& tbl = {})
+        : inner_("identity_pve", lord_choice, tbl) {}
 
-    void assign_roles(GameStateData& d, SgsRng&) override {
-        d.lord_seat = 0;                       // PVE：真人恒为 seat 0（7.3.2）
-        for (int s = 0; s < d.seat_count; ++s) {
-            PlayerState& p = d.players[static_cast<std::size_t>(s)];
-            if (s == 0) { p.role = RoleId::LORD; p.role_revealed = true; }
-            else        { p.role = RoleId::REBEL; }
-        }
+    void assign_roles(GameStateData& d, SgsRng& rng) override {
+        inner_.assign_roles(d, rng);
     }
 
     void setup_hero_selection(GameStateData& d, SgsRng& rng,
                               std::map<int, std::vector<std::string>>& out_candidates) override {
-        out_candidates.clear();
-        std::vector<std::string> remaining = all_hero_ids();
-        // ★P2-3（S5 精审·裁定为**改代码对齐 8.4**）：修复前 PVE 真人（seat 0）
-        //   的候选池**只有 3 个主公技武将**（刘备/曹操/孙权），被锁死在三选一；
-        //   而方案书 8.4 的身份局口径是"主公池 = 主公技武将 + 随机 2 名 = 5 →
-        //   抽 3 下发"。PVE 与身份局本就共用同一套选将逻辑，此处不一致会
-        //   让"PVE 练手 → 打身份局"的玩家体验割裂（PVE 只能玩主公将）。
-        //   现与 IdentityRules 完全同口径：主公技武将 + 随机 2 名 = 5 → 抽 3。
-        std::vector<std::string> lord_pool = lord_hero_ids();
-        {
-            std::vector<std::string> non_lord;
-            for (const auto& h : remaining) {
-                if (std::find(lord_pool.begin(), lord_pool.end(), h) == lord_pool.end())
-                    non_lord.push_back(h);
-            }
-            const auto extra = rng.sample(non_lord, 2);
-            lord_pool.insert(lord_pool.end(), extra.begin(), extra.end());
-            std::sort(lord_pool.begin(), lord_pool.end());
-            const std::size_t lc = (lord_choice_ > 0) ? static_cast<std::size_t>(lord_choice_) : 3u;
-            if (lord_pool.size() > lc) lord_pool = rng.sample(lord_pool, lc);
-        }
-        for (int s = 0; s < d.seat_count; ++s) {
-            std::vector<std::string> cand;
-            if (s == 0) {
-                cand = lord_pool;                       // ★P2-3：与身份局同口径（5→3）
-                std::sort(cand.begin(), cand.end());
-                for (const auto& h : cand)
-                    remaining.erase(std::remove(remaining.begin(), remaining.end(), h), remaining.end());
-            } else {
-                cand = rng.sample(remaining, 3);
-                for (const auto& h : cand)
-                    remaining.erase(std::remove(remaining.begin(), remaining.end(), h), remaining.end());
-                std::sort(cand.begin(), cand.end());
-            }
-            out_candidates[s] = cand;
-        }
+        inner_.setup_hero_selection(d, rng, out_candidates);
     }
 
     void apply_start_modifiers(GameStateData& d) override {
-        if (d.seat_count <= 0) return;
-        PlayerState& lp = d.players[0];
-        lp.max_hp += 1;
-        lp.hp = lp.max_hp;
+        inner_.apply_start_modifiers(d);
     }
 
     WinSide judge(const GameStateData& d) override {
-        if (const WinSide af = judge_all_fled(d); af != WinSide::NONE) return af;
-        bool lord_alive = false;
-        int  rebel_alive = 0;
-        for (const auto& p : d.players) {
-            if (!p.alive) continue;
-            if (p.role == RoleId::LORD)  lord_alive = true;
-            if (p.role == RoleId::REBEL) ++rebel_alive;
-        }
-        if (!lord_alive) return WinSide::REBEL;
-        if (rebel_alive == 0) return WinSide::LORD_LOYAL;
-        return WinSide::NONE;
+        return inner_.judge(d);
     }
 
     const char* mode_id() const override { return "identity_pve"; }
     bool        ai_seats_enabled() const override { return true; }
 
 private:
-    int         lord_choice_ = 3;
+    IdentityRules inner_;
 };
 
 }  // namespace
@@ -293,7 +246,7 @@ private:
 // 工厂：★构造期的唯一模式分支点（仅本文件允许出现模式字符串）
 std::unique_ptr<IModeRules> make_mode_rules(const std::string& mode_key, int lord_choice,
                                            const std::map<int, IdentityRow>& tbl) {
-    if (mode_key == "identity_pve")   return std::unique_ptr<IModeRules>(new PveRules(lord_choice));
+    if (mode_key == "identity_pve")   return std::unique_ptr<IModeRules>(new PveRules(lord_choice, tbl));
     if (mode_key == "identity_arena") return std::unique_ptr<IModeRules>(new IdentityRules("identity_arena", lord_choice, tbl));
     return std::unique_ptr<IModeRules>(new IdentityRules("identity_normal", lord_choice, tbl));   // 默认普通场
 }

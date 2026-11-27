@@ -31,9 +31,12 @@ AskPanelBase {
         if (!o || !o.card) return "第 " + (i + 1) + " 张";
         if (o.card.nameCn !== undefined && String(o.card.nameCn).length > 0) {
             var s = String(o.card.nameCn);
-            if (o.card.suitName !== undefined && String(o.card.suitName).length > 0) {
-                s += " · " + String(o.card.suitName);
-                // 花色与点数之间必须有分隔：直接拼接会出现「HEART2」这种连写
+            // ★花色必须经 AskAnswer.suitCn 转中文：suitName 是 sgs::to_string 的
+            //   内部枚举名（SPADE/HEART/…），直接上屏就是中文界面夹英文。
+            var suit = AskAnswer.suitCn(o.card.suit);
+            if (suit.length > 0) {
+                s += " · " + suit;
+                // 花色与点数之间必须有分隔：直接拼接会出现「黑桃A」连写
                 if (o.card.rankName !== undefined) s += " " + String(o.card.rankName);
             }
             return s;
@@ -42,39 +45,54 @@ AskPanelBase {
         return "第 " + (i + 1) + " 张";
     }
 
-    ListView {
+    Item {
         anchors.fill: parent
-        clip: true
-        model: root.opts
-        boundsBehavior: Flickable.StopAtBounds
-        spacing: SgsTheme.size("gapXs")
 
-        delegate: Rectangle {
-            readonly property bool on: root.isPicked(modelData)
-            width: ListView.view.width
-            height: SgsTheme.font.body * 1.9
-            radius: SgsTheme.radius.sm
-            color: on ? SgsTheme.color.bgControl : "transparent"
-            border.width: on ? Math.max(1, Math.round(SgsTheme.size("borderThin"))) : 0
-            border.color: SgsTheme.color.goldBright
+        ListView {
+            id: cardList
+            anchors.fill: parent
+            clip: true
+            model: root.opts
+            boundsBehavior: Flickable.StopAtBounds
+            spacing: SgsTheme.size("gapXs")
 
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: SgsTheme.size("gapSm")
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - SgsTheme.size("gapSm") * 2
-                text: root.cardText(modelData, index)
-                color: parent.on ? SgsTheme.color.textGold : SgsTheme.color.textMain
-                font.pixelSize: SgsTheme.font.caption
-                elide: Text.ElideRight
+            delegate: Rectangle {
+                readonly property bool on: root.isPicked(modelData)
+                width: ListView.view.width
+                height: SgsTheme.font.body * 1.9
+                radius: SgsTheme.radius.sm
+                color: on ? SgsTheme.color.bgControl : "transparent"
+                border.width: on ? Math.max(1, Math.round(SgsTheme.size("borderThin"))) : 0
+                border.color: SgsTheme.color.goldBright
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: SgsTheme.size("gapSm")
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - SgsTheme.size("gapSm") * 2
+                    text: root.cardText(modelData, index)
+                    color: parent.on ? SgsTheme.color.textGold : SgsTheme.color.textMain
+                    font.pixelSize: SgsTheme.font.caption
+                    elide: Text.ElideRight
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    enabled: !root.timedOut
+                    onClicked: root.toggleCard(index)
+                }
             }
+        }
 
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                enabled: !root.timedOut
-                onClicked: root.toggleCard(index)
-            }
+        // ★可选项可能多于 2 张（过河拆桥/改判看多名玩家手牌），浮层内容区只有
+        //   ~80px：没有滚动条时第 3 项起被静默裁掉。3.8.5 自绘条，未溢出自动隐藏。
+        SgsScrollBar {
+            flickable: cardList
+            vertical: true
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
         }
     }
 

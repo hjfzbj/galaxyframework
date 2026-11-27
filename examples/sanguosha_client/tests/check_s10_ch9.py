@@ -225,20 +225,34 @@ r.check("V9-7b/超时面板禁用并说明「已超时，系统代答」（不�
 # ★V9-7b2（D9-11）：只断言「面板里有这句话」是子串假绿 —— 原来 GamePage 在超时时把
 #   ask 置空，面板直接不渲染，那句话永远执行不到。现在超时**仍然下发 ask**，
 #   由各面板的 timedOut 入参整体置灰。
+# ★2026-11-22：主动技的 YES_NO 改为「非模态技能提示条 + 技能按钮高亮」后，
+#   ask 绑定多了一个 skillAskDeferred 条件（只影响主动技此一种，其余照旧）。
+#   判据仍锁两件事：①超时不置空（不得出现 askTimedOut 参与置空）；
+#   ②非主动技场景 ask 照常下发（hasAsk 且非宿主页）。
 r.check("V9-7b2/超时后 Ask 面板仍渲染（ask 不再因 askTimedOut 被置空）",
-        "root.hasAsk && !AskAnswer.pageHosted" in gm
+        "root.hasAsk && !root.skillAskDeferred" in gm
+        and "!AskAnswer.pageHosted(Number(root.ask.type))" in gm
+        and "? root.ask : ({})" in gm
         and "!root.askTimedOut && Number(root.ask.type)" not in gm)
 
-# ★2026-11-17 第 10 章换落点：第 10 章把「事件→表现」全搬到 fx/EventFxLayer，页面
-#   `onGameEvent` 不再写 `if (code === 19)`。判据不放宽：仍要求「只认 EVT_ASK_ANSWERED(19)」
-#   与「置 askAnswered」，只是把两端的落点换成「fx 层 onAskAnswered 发信号 → 页面
-#   Connections 收信号置位」，并反向断言页面里已无 evt 语义分支（防止两处并存）。
+# ★2026-11-21 第 9 章复审：服务端**没有任何** EVT_ASK_ANSWERED(19) 发送点（只有 proto 定义），
+#   因此「等事件 19 再收起」不可实现；实际口径是「应答发出即本地收起（阻断重复提交）」，
+#   事件 19 保留为兼容路径。判据锁定的是「19 的兼容链存在 + 未应答时不可自行关闭」，
+#   不再声称「提交后不乐观关闭」。
 _fx_evt = code(os.path.join(QML, "fx", "EventFxLayer.qml"))
-r.check("V9-7c/EVT_ASK_ANSWERED(19) 收起浮层（提交后不乐观关闭）",
+r.check("V9-7c/EVT_ASK_ANSWERED(19) 兼容收起链（服务端 0 产生点，提交即本地收起）",
         "function onAskAnswered(em)" in _fx_evt and "askAnswered(seat);" in _fx_evt
         and "function onAskAnswered(seat)" in gm and "root.askAnswered = true;" in gm
         and "answered: root.askAnswered" in gm
         and "!root.answered" in code(OVERLAY))
+
+# ★2026-11-21 第 9 章复审：把「应答发出即消费询问」锁成常量，防止退回「等一个永远不来的
+#   事件 19」导致浮层永不关闭。清空后 hasAsk=false → confirmAsk/answerAsk 直接 return，
+#   重复提交被阻断（V4-4 红线 2 同口径）。
+_gc = code(os.path.join(CLIENT, "modules", "game", "src", "game_client.cpp"))
+r.check("V9-7e/应答发出即本地收起：清 currentAsk_ + 广播空 ask（阻断重复提交）",
+        "currentAsk_ = QVariant();" in _gc and "emit askReceived(currentAsk_);" in _gc
+        and "clearAskState();" in _gc)
 
 # ---------------------------------------------------------------- 9.2/9.3 面板行为
 print("\n[9.2 面板逐项行为（含 9.3 第 7 条嵌套）]")
@@ -296,7 +310,7 @@ r.check("V9-5a/GenericAskPanel：标注未知类型编号 + 原样列 options（
 r.check("V9-3b/SkillPanel 预留（option_skill_ids 通道，0 产生点不假装可用）",
         "skill_id" in code(os.path.join(ASK, "SkillPanel.qml")))
 
-r.check("V9-7d/嵌套 depth>0 显式标层级且叠加显示（不覆盖式替换）",
+r.check("V9-7d/嵌套 depth>0 显式标层级（只渲染栈顶，不保留失效上层）",
         "嵌套 " in base and "AskAnswer.depth(ask)" in base and "nested > 0" in base)
 
 # ---------------------------------------------------------------- V9-10 QML 零规则
@@ -364,6 +378,18 @@ r.check("V9-1d/Mock 支持 SGS_MOCK_ASK=<任意 AskType>（不再只钉 17）",
 r.check("V9-1e/取证开关只写私有 currentAsk_，不发协议、不加公共 API",
         "currentAsk_ = ask;" in func_body(mc, "MockGameClient::seedDiagAsk")
         or "currentAsk_ = ask;" in mc)
+
+# ---------------------------------------------------------------- 花色上屏语言
+print("\n[9.1 卡牌映射：枚举名不得直接上屏]")
+
+acp = code(os.path.join(ASK, "AskCardPanel.qml"))
+aa = code(os.path.join(ASK, "ask_answer.js"))
+r.check("V9-12a/AskCardPanel 花色经 suitCn 转中文（禁把 suitName 直接拼进可见文案）",
+        "AskAnswer.suitCn(o.card.suit)" in acp
+        and '" · " + String(o.card.suitName)' not in acp)
+r.check("V9-12b/suitCn 覆盖四花色数值 + 英文枚举名兜底（SPADE/HEART/CLUB/DIAMOND）",
+        "function suitCn(suit)" in aa and '"黑桃"' in aa and '"红桃"' in aa
+        and '"梅花"' in aa and '"方块"' in aa and '"SPADE"' in aa and '"DIAMOND"' in aa)
 
 # ---------------------------------------------------------------- 验收文档
 print("\n[验收文档（14.10 门禁第 3 条）]")

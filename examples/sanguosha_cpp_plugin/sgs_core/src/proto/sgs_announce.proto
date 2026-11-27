@@ -43,3 +43,15 @@ message AnnouncementChangedPush {
   uint32 revision      = 1;  // 变化后的版本号
   int32  enabled_count = 2;  // 变化后生效条数
 }
+
+// 0x1023 服务端**定时横幅**推送（单向，无 Req，不重放）
+// ★与 0x1020 公告列表是两套机制：公告列表由客户端点「公告」主动拉取（类新闻）；
+//   横幅只在服务端 cron 命中的那一刻广播一次，客户端启动不会补发。
+// ★插件自构完整 wire 帧后 broadcastGlobal（flags=0，不压缩）。
+message BannerPush {
+  uint32 banner_id    = 1;  // 自增序号；客户端只以"收到即新通知"为准
+  string text         = 2;  // 横幅正文（UTF-8，≤512 码点）
+  int32  duration_ms  = 3;  // 展示总时长上限（到点必消失，与轮数取先到者）
+  int32  repeat       = 4;  // 滚动轮数（1-10）
+  int32  speed_px_s   = 5;  // 滚动速度（像素/秒，20-400）
+}

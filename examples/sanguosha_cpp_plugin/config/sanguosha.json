@@ -70,5 +70,17 @@
     "file": "config/announcements.json",
     "max_items": 50,
     "max_content_chars": 4096
+  },
+
+  // ★顶部横幅（0x1023）：服务端**定时主动下发**，与上面的公告列表（客户端
+  //   点「公告」拉取，类新闻）是两套机制。缺省关闭——不配置就不显示横幅。
+  //   cron 按本地时间解释，命中那一刻全局广播一次，不缓存、不重放。
+  "banner": {
+    "enabled": false,
+    "cron": "0 20 * * *",
+    "text": "本周六 20:00 开启身份局双倍积分活动，完成三局对局可领取限定头像框。",
+    "duration_sec": 60,
+    "repeat": 3,
+    "speed_px_s": 90
   }
 }

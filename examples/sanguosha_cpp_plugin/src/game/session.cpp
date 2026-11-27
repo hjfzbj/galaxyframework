@@ -263,6 +263,8 @@ GameSession::GameSession(SessionKey key, sgs::GameConfig cfg,
     // ★mode_key_ 由 create_game_session 经 set_mode_key() 注入：
     //   本文件不得出现配置中的模式字段名（8.6.2 CI grep 命中数必须为 0）。
     rng_ = std::unique_ptr<sgs::SgsRng>(new sgs::XorShift128Plus(seed));
+    // ★2026-11-25：思考节拍随机源派生自同一 seed 的另一个序列（与 rng_ 无关）
+    think_rand_ = seed ^ 0x9E3779B97F4A7C15ull;
     // ★S5.5：加速参数取自构造期配置（缺省已在 GameConfig 给定）
     flee_accel_ms_ = cfg_.ask_time_flee_accel_ms > 0 ? cfg_.ask_time_flee_accel_ms : 3000;
     ai_idle_quota_ = cfg_.ai_decisions_per_tick_idle > 0 ? cfg_.ai_decisions_per_tick_idle : 16;
@@ -272,6 +274,14 @@ GameSession::GameSession(SessionKey key, sgs::GameConfig cfg,
 }
 
 GameSession::~GameSession() = default;
+
+// ★2026-11-25：AI 思考时长随机（[min,max] 闭区间）。单步 LCG 足够均匀，
+//   不引入 <random> 的构造开销，也不触碰 engine 的 rng_。
+int64_t GameSession::next_think_delay_ms(int64_t min_ms, int64_t max_ms) {
+    think_rand_ = think_rand_ * 6364136223846793005ull + 1442695040888963407ull;
+    const uint64_t span = static_cast<uint64_t>(max_ms > min_ms ? (max_ms - min_ms + 1) : 1);
+    return min_ms + static_cast<int64_t>((think_rand_ >> 33) % span);
+}
 
 int GameSession::seat_of_player(int32_t player_id) const {
     for (std::size_t i = 0; i < seats_.size(); ++i) {
@@ -305,6 +315,11 @@ void GameSession::start() {
         alive_ = false;
         return;
     }
+    // ★2026-11-24 官方流程：开局信息（座位表 + 主公身份亮出 + 本人身份）
+    //   在**选将开始前**推送。正常链路已由 `on_engine_ask_created()` 在第一条
+    //   HERO_PICK 前触发（保证 GameStartPush 先于 AskPush）；此处是兜底
+    //   （引擎未产生任何选将 Ask 的异常场景）。
+    send_game_start_push();
     // 选将期：engine 已通过 ask_listener 下发 HERO_PICK；AI/托管由 on_tick 代选
     step_loop();
 }
@@ -440,6 +455,10 @@ void GameSession::push_event(const sgs::GameEvent& e) {
     }
     if (recent_events_.size() > codec::kMaxSnapshotEvents)
         recent_events_.erase(recent_events_.begin());
+    // ★2026-11-24：GameStartPush 已在 start() 提前推送，故本处不再走缓冲分支；
+    //   GameStart 事件之后仍需广播一次座位全量态，把全员已选武将与血量亮出。
+    if (e.type == sgs::EventType::GameStart && e.reason == "game_start")
+        send_seat_state_push();
 }
 
 void GameSession::flush_event_buffer() {
@@ -615,6 +634,15 @@ void GameSession::send_game_start_push() {
 void GameSession::on_engine_ask_created(const sgs::PendingAsk& pa) {
     // ★HERO_PICK 首行分流（8.11）：唯一不走 pending_stack_ 的 Ask 类型
     if (pa.ctx.ask_type == sgs::AskType::HERO_PICK) {
+        // ★2026-11-24 时序红线：HERO_PICK 由 `engine_->start()` 内部同步产生，
+        //   若等 start() 返回再推 GameStartPush，真人会先收到 AskPush——
+        //   实测日志 `ask type=17` 出现在 `game_state in_game=1` 之前。
+        //   因此在本场**第一条选将 Ask 产生前**先推开局信息（身份/座位此时已就绪），
+        //   缓冲期事件（若有）同刻补投，保证客户端先建对局宿主再收 Ask。
+        if (!start_push_sent_) {
+            send_game_start_push();
+            flush_event_buffer();
+        }
         hero_pick_pending_[pa.decider_seat] = HeroPickPending{pa.ask_seq, now_mono_ms() + pa.ctx.timeout_ms};
         hero_candidates_[pa.decider_seat] = pa.ctx.candidates;
         if (pa.decider_seat >= 0 && pa.decider_seat < static_cast<int>(seats_.size()) &&
@@ -716,6 +744,23 @@ void GameSession::issue_ask(const sgs::PendingAsk& pa) {
         a.options.push_back(o);
     }
     a.hero_candidates = pa.ctx.candidates;
+    // ★2026-11-24 官方选将流程：HERO_PICK 携带身份 / 主公座位 / 主公已选武将 / 阶段，
+    //   使客户端在选将阶段即可显示「您的身份」「主公已选择」等信息（无需等 GameStartPush）。
+    if (pa.ctx.ask_type == sgs::AskType::HERO_PICK) {
+        const auto& gd = engine_->state().data_;
+        if (pa.decider_seat >= 0 &&
+            pa.decider_seat < static_cast<int>(gd.players.size())) {
+            a.self_role = static_cast<uint32_t>(
+                gd.players[static_cast<std::size_t>(pa.decider_seat)].role);
+        }
+        a.lord_seat = gd.lord_seat;
+        if (gd.lord_seat >= 0 && gd.lord_seat < static_cast<int>(gd.players.size())) {
+            const std::string& lord_hero =
+                gd.players[static_cast<std::size_t>(gd.lord_seat)].hero_id();
+            if (!lord_hero.empty()) a.lord_hero_id = lord_hero;
+        }
+        a.hero_pick_phase = (pa.decider_seat == gd.lord_seat) ? 1u : 2u;
+    }
     std::vector<uint8_t> body;
     if (!codec::encode_ask_push(a, &body)) return;
     log_info("session: AskPush seq=%llu type=%d seat=%d depth=%u",
@@ -774,6 +819,7 @@ void GameSession::on_all_hero_picked() {
     all_hero_picked_ = true;
     // engine 内部已完成：开局修正 → 三时机 → 发牌 → 首回合（事件经 listener 缓冲）
     hero_candidates_.clear();
+    hero_pick_think_at_.clear();
     step_loop();
 }
 
@@ -932,6 +978,16 @@ void GameSession::tick_hero_pick(int64_t now, int& ai_budget_remaining) {
         //   8 人局单拍可能做 7 次选将决策，突破 50ms/拍的约束。
         if (is_ai_or_trustee) {
             if (ai_budget_remaining <= 0) { ++it; continue; }
+            // ★2026-11-25：每个 AI/托管座位各自「想一想」2–3s（拟人化）。
+            //   首次看到该座位时抽签并记录到期时刻，到期才真正做选将决策；
+            //   按座位独立计时，3 个 AI 可在同一窗口内并行选完，而不是串行 9s。
+            auto it_think = hero_pick_think_at_.find(seat);
+            if (it_think == hero_pick_think_at_.end()) {
+                it_think = hero_pick_think_at_.emplace(
+                    seat, now + next_think_delay_ms(kAiHeroThinkMinMs, kAiHeroThinkMaxMs)).first;
+            }
+            if (now < it_think->second) { ++it; continue; }
+            hero_pick_think_at_.erase(it_think);
             --ai_budget_remaining;
         }
         it = hero_pick_pending_.erase(it);
@@ -1004,6 +1060,12 @@ void GameSession::on_tick(int64_t now_ms) {
     }
 
     // 3) AI yield：栈顶是 AI/托管时按配额驱动（★不在 step_loop 内联答）
+    //   ★2026-11-25 思考节拍：有真人在场时，每个 AI 决策之间 **1–3s 随机**（逐次抽签），
+    //     与真人操作节奏一致；一次 tick 只放行**一个**决策，让
+    //     「摸牌 → 出牌 → 响应」在客户端可见。全员 AI/托管时降到 80ms，避免收尾局拖慢。
+    const int64_t ai_think_ms = any_human_active
+        ? next_think_delay_ms(kAiThinkMinMs, kAiThinkMaxMs) : kAiIdleThinkMs;
+    if (now < ai_think_until_ms_) return;
     while (!pending_stack_.empty() && ai_budget_remaining > 0) {
         const ActiveAsk top = pending_stack_.back();
         if (top.seat < 0 || top.seat >= static_cast<int>(seats_.size())) break;
@@ -1023,6 +1085,10 @@ void GameSession::on_tick(int64_t now_ms) {
         }
         --ai_budget_remaining;
         if (!alive_) return;
+        // ★一个思考节拍只做一个决策；下一拍若间隔已到再继续。
+        ai_think_until_ms_ = now + ai_think_ms;
+        flush_queued_answers();   // 已排队的真人应答仍要立刻生效
+        return;
     }
 
     // 4) 乱序排队应答：若栈顶已轮到它，注入并继续推进

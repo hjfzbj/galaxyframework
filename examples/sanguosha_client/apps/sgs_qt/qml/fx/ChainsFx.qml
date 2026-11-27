@@ -40,7 +40,10 @@ Item {
             slot.colorScheme = chains ? "judge" : "skill";
             slot.mode = "floatUp";
             slot.fontStyle = "caption";
-            slot.duration = 520;
+            // ★时长必须走 SgsTheme 令牌（dur() 会乘 holdScale）：原实现写死 520ms，
+            //   生产观感无碍，但 `--shot-hold-fx` 慢放对它无效 —— 取证截图几乎必然
+            //   错过 520ms 窗口，被误判成"没画出来"（与 D10-13 同类坑）。
+            slot.duration = Math.max(240, SgsTheme.anim.fxTotal > 0 ? SgsTheme.anim.fxTotal : 520);
             slot.anchorX = c.x;
             slot.anchorY = c.y;
             slot.play();
@@ -49,6 +52,12 @@ Item {
                     ? root.host.seatRect(list[j]) : null;
             if (r !== null && r.w > 0)
                 root.flashes[j].flash(r.x, r.y, r.w, r.h, chains ? "judge" : "skill", root.reduceMotion);
+            // ★取证（与 fx.damage.float / fx.death.tag 同性质）：`SGS_DEBUG=1` 时打出
+            //   飘字落点，用于区分「没画」与「画了但采样错过/落在屏外」。
+            if (typeof sgsDebug !== "undefined" && sgsDebug === true)
+                console.log("fx.chains.float seat=" + list[j] + " text=" + txt
+                            + " at=" + Math.round(c.x) + "," + Math.round(c.y)
+                            + " rect=" + (r ? Math.round(r.x) + "," + Math.round(r.y) : "null"));
         }
     }
 

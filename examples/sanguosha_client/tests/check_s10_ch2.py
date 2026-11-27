@@ -330,9 +330,13 @@ def main():
     #     replayStep / replaySeekFrame / replaySeekTurn / replayPlay / replayPause /
     #     replaySetSpeed / exportReplayJson×2）。
     #     Mock 为同签名「不可用」镜像（errorCode=1），保证 GameClient ⊆ MockGameClient。
-    counts_ok = (len(gp) == 47 and len(gs) == 63 and len(gi) == 58 and
-                 len(mp) == 47 and
-                 len(ms) - len(MOCK_ONLY_SIGNALS) == 63 and
+    #   2026-11-23 服务端定时横幅（0x1023）→ 属性 47→51（bannerText/bannerSeq/
+    #     bannerRepeat/bannerSpeed）、信号 63→64（bannerChanged）；双端同契约。
+    #   2026-11-24 官方选将流程 → 属性 51→52（heroPickDone）、信号 64→65
+    #     （heroPickDoneChanged）；双端同契约。
+    counts_ok = (len(gp) == 52 and len(gs) == 65 and len(gi) == 58 and
+                 len(mp) == 52 and
+                 len(ms) - len(MOCK_ONLY_SIGNALS) == 65 and
                  len(mi) - len(MOCK_ONLY_INVOKABLE) == 58)
     r.check("V2-17a/契约一致性",
             contract_ok and counts_ok,

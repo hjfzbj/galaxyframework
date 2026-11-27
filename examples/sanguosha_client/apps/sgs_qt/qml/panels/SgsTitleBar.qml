@@ -20,6 +20,10 @@ Item {
 
     property string marqueeText: ""
     property bool   marqueeUnread: false
+    // 横幅通知参数（服务端 0x1023 推送可覆盖；0 = 用主题缺省）
+    property int    marqueeSeq: 0
+    property int    marqueeRepeat: 0
+    property int    marqueeSpeed: 0
     property real   viewportH: Layout.BASE_H
     signal settingsClicked()
     signal homeClicked()
@@ -27,7 +31,8 @@ Item {
 
     height: Layout.titleBarH(root.viewportH)
 
-    readonly property real btnSize: Math.max(20, root.height - SgsTheme.size("gapXs") * 2)
+    // ★全站菜单栏图标按钮统一尺寸（2026-11-22）
+    readonly property real btnSize: SgsTheme.size("iconBtn")
 
     Rectangle {
         anchors.fill: parent
@@ -76,6 +81,9 @@ Item {
         compact: true
         flat: true
         text: root.marqueeText
+        seq: root.marqueeSeq
+        repeatCount: root.marqueeRepeat > 0 ? root.marqueeRepeat : SgsTheme.announce.bannerRepeat
+        speedPxS: root.marqueeSpeed > 0 ? root.marqueeSpeed : SgsTheme.anim.marqueeSpeed
         unread: root.marqueeUnread
         onClicked: root.marqueeClicked()
     }

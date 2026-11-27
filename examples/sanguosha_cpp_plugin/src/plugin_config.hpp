@@ -70,6 +70,24 @@ struct NicknameConfig {
     int32_t hot_reload_ms = 60000;
 };
 
+// 服务端定时横幅（0x1023，UI 方案书 6.1 / 6.2）。
+// ★与公告列表是**两套机制**：公告列表由客户端主动拉取（0x1020，类新闻）；
+//   横幅只在 cron 命中的时刻由服务端 broadcastGlobal 主动下发一次，不重放、
+//   不随客户端启动出现。缺省关闭：不配置就不下发。
+struct BannerConfig {
+    bool enabled = false;
+    // 本地时间 cron（5 段）。空 = 不推送。
+    std::string cron;
+    // 横幅正文（UTF-8，≤ 512 码点，服务端超长截断并告警）。
+    std::string text;
+    // 客户端展示总时长上限（秒）：到点必消失，与滚动轮数取先到者。
+    int32_t duration_sec = 60;
+    // 滚动轮数（1-10）。
+    int32_t repeat = 3;
+    // 滚动速度（像素/秒，20-400）。
+    int32_t speed_px_s = 90;
+};
+
 // 公告相关配置（S3，方案书 6.1）。
 // 与昵称配置同原则：**全部走缺省兜底**（公告配错只影响内容展示，
 // 不值得为此中止启动）。
@@ -191,6 +209,9 @@ struct PluginConfig {
 
     // 公告（S3）。缺字段走缺省。
     AnnouncementConfig announcements;
+
+    // ★服务端定时横幅（0x1023）。缺字段走缺省（关闭）。
+    BannerConfig banner;
 
     // 房间（S4）。缺字段走缺省。
     RoomConfig room;

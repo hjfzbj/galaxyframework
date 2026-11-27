@@ -35,6 +35,15 @@ Item {
         source: root.center ? root.panelFile : ""
 
         onLoaded: {
+            // ★第 9 章 L2 取证：把「type → 实际面板 id/file」打到 stdout。
+            //   只读诊断（SGS_DEBUG=1 / --debug），不改业务状态；脚本据此逐型断言，
+            //   避免只看截图 MD5 时被时钟/倒计时噪声骗过（假绿）。
+            if (typeof sgsDebug !== "undefined" && sgsDebug) {
+                console.log("ask.panel type=" + AskAnswer.typeOf(root.ask)
+                            + " id=" + root.panelInfo.id
+                            + " file=" + root.panelInfo.file);
+            }
+
             item.ask = Qt.binding(function () { return root.ask; });
             item.sel = Qt.binding(function () { return root.sel; });
             item.handSel = Qt.binding(function () { return root.handSel; });

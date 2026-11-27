@@ -22,6 +22,9 @@ Item {
     property int targetSeat: -1
     property string cardName: ""
     property bool reduceMotion: false
+    // ★10.3.5 ENTER「牌位从来源座位 / 手牌区平移飞入 stage」：由页面按座位几何
+    //   换算到本组件坐标后传入（来源未知时 (-1,-1) = 只淡入不飞行）。
+    property point sourcePoint: Qt.point(-1, -1)
 
     StageModel {
         id: stageModel
@@ -109,9 +112,45 @@ Item {
                             enabled: !root.reduceMotion
                             NumberAnimation { duration: Math.max(1, SgsTheme.anim.turn) }
                         }
+                        // 入场飞行：用 Translate 偏移（Row 接管 x/y，直接改会被布局覆盖），
+                        // 从来源座位中心折返到 0；reduceMotion / 来源未知 → 直接落位。
+                        transform: Translate {
+                            id: flight
+                            x: 0
+                            y: 0
+                        }
+                        ParallelAnimation {
+                            id: flyIn
+                            NumberAnimation {
+                                target: flight
+                                property: "x"
+                                to: 0
+                                duration: Math.max(1, SgsTheme.anim.playFly > 0
+                                                   ? SgsTheme.anim.playFly : 280)
+                            }
+                            NumberAnimation {
+                                target: flight
+                                property: "y"
+                                to: 0
+                                duration: Math.max(1, SgsTheme.anim.playFly > 0
+                                                   ? SgsTheme.anim.playFly : 280)
+                            }
+                        }
+                        function startEnter() {
+                            cardWrap.entered = true;
+                            if (root.reduceMotion || root.sourcePoint.x < 0
+                                    || root.sourcePoint.y < 0) {
+                                return;
+                            }
+                            var c = cardWrap.mapToItem(root, cardWrap.width / 2,
+                                                       cardWrap.height / 2);
+                            flight.x = root.sourcePoint.x - c.x;
+                            flight.y = root.sourcePoint.y - c.y;
+                            flyIn.restart();
+                        }
                         Component.onCompleted: {
                             if (root.reduceMotion || !cardWrap.isNew) {
-                                cardWrap.entered = true;
+                                cardWrap.startEnter();
                             } else {
                                 enterDelay.interval = 60 * Math.max(0, index - stageModel.pushBase);
                                 enterDelay.restart();
@@ -121,7 +160,7 @@ Item {
                             id: enterDelay
                             interval: 60
                             repeat: false
-                            onTriggered: cardWrap.entered = true
+                            onTriggered: cardWrap.startEnter()
                         }
 
                         // ★10.3.3 文件落位：牌位四态抽到 fx/ProcessingCard.qml

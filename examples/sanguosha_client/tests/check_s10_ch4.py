@@ -319,7 +319,7 @@ def check_arena():
 
 # ---------------------------------------------------------------- V4-21
 def check_hero_pick_route():
-    print("\n[V4-21 选将期路由由 currentAsk.type=17 驱动，且优先于 inRoom/inGame]")
+    print("\n[V4-21 选将期路由：官方流程 inGame 优先，选将为对局页内浮层]")
     # ★复审修补：以下 5 条原判据全部读**含注释全文**，用子串 / 首次出现位置
     #   代替执行语义；这里统一改去注释，并按 resolve() 内真实 return 行号比对。
     main_qml = code_only(read(os.path.join(QML_DIR, "main.qml")))
@@ -334,33 +334,41 @@ def check_hero_pick_route():
                 return i
         return -1
 
-    matching_i, hero_i = ret_line("s.matching"), ret_line("s.heroPicking")
+    matching_i, hero_i, game_i = (ret_line("s.matching"), ret_line("s.heroPicking"),
+                                  ret_line("s.inGame"))
     other_i = {k: ret_line("s." + k) for k in
-               ("inGame", "resultVisible", "inRoom", "selectedMode")}
-    r.check("V4-21b/heroPick 判据在 inGame/inRoom 之前（resolve() 内真实 return 顺序）",
-            body != "" and hero_i >= 0
-            and all(hero_i < j for j in
-                    (other_i["inGame"], other_i["inRoom"]) if j >= 0)
-            and len([j for j in (other_i["inGame"], other_i["inRoom"]) if j >= 0]) == 2,
-            "resolve() 内未找到完整的 heroPicking / inGame / inRoom return 三行")
+               ("resultVisible", "inRoom", "selectedMode")}
+    # ★2026-11-24 官方流程：匹配完成 → GameStartPush 先到（inGame=true）→ 选将作为
+    #   对局页内浮层；heroPick 页面只在 inGame=false 时兜底。故顺序必须是
+    #   inGame 在 heroPicking 之前，而 heroPicking 仍压过结算/房间/大厅。
+    r.check("V4-21b/官方流程：inGame 先于 heroPicking，heroPicking 先于 inRoom",
+            body != "" and game_i >= 0 and hero_i >= 0
+            and other_i["inRoom"] >= 0
+            and game_i < hero_i < other_i["inRoom"],
+            "resolve() 内未找到 inGame / heroPicking / inRoom 的正确 return 顺序")
     r.check("V4-21c/matching 优先于首页/大厅/房间/对局四态（旧判据只比 heroPicking，挪位仍假绿）",
-            body != "" and matching_i >= 0 and hero_i >= 0 and matching_i < hero_i
+            body != "" and matching_i >= 0 and hero_i >= 0
             and all(matching_i < j for j in other_i.values() if j >= 0)
+            and all(matching_i < j for j in (game_i,) if j >= 0)
             and len([j for j in other_i.values() if j >= 0]) >= 3,
             "matching 的 return 未压过四态")
-    # ★S10 第 9 章 D9-12：判定「由整页承载」的条件从数值 `t === 17` 收回到映射表
+    # ★S10 第 9 章 D9-12：判定「由浮层承载」的条件从数值 `t === 17` 收回到映射表
     #   `AskAnswer.pageHosted(t)`（9.2 实现约束：QML 内零 type 数值分支）。
-    #   断言强度不变：仍要求「命中即置位 + 不命中且 t>=0 才清位 + 无 (t===17) 无条件赋值」。
-    r.check("V4-21a/main.qml 由映射表判定选将 Ask 承载页并置位 heroPicking（★空 ask 不清位：应答后留到 GameStartPush）",
-            re.search(r'if \(AskAnswer\.pageHosted\(t\)\) AppUi\.heroPicking = true', main_qml) is not None
-            and re.search(r'else if \(t >= 0\) AppUi\.heroPicking = false', main_qml) is not None
-            # 反向判据：不得写成 heroPicking=(t===17) 的无条件赋值（会在本人应答后把人踢出选将页）
+    #   ★2026-11-24：置/清位允许带花括号（新增 heroPickSubmitted 复位）；
+    #   清位收口改为 `heroPickDone`（GameStart 事件），不再由 GameStartPush 清。
+    r.check("V4-21a/main.qml 由映射表判定选将 Ask 并置位 heroPicking（★空 ask 不清位，heroPickDone 收口）",
+            re.search(r'if \(AskAnswer\.pageHosted\(t\)\)\s*\n?\s*\{?\s*\n?\s*'
+                      r'AppUi\.heroPicking = true', main_qml) is not None
+            and re.search(r'else if \(t >= 0\)\s*\n?\s*\{?\s*\n?\s*'
+                          r'AppUi\.heroPicking = false', main_qml) is not None
+            # 反向判据：不得写成 heroPicking=(t===17) 的无条件赋值（会在本人应答后把人踢出选将）
             and re.search(r'heroPicking\s*=\s*\(\s*t\s*===\s*17\s*\)', main_qml) is None
             # 反向判据：路由壳里不许再出现裸数值 17 的分支（D9-12）
             and re.search(r't\s*===\s*17', main_qml) is None
-            # 清位收口：超时 / 对局开始各自清位
+            # 清位收口：超时 / 全员选将完成（heroPickDone）各自清位
             and re.search(r'onAskTimedOut\(\)[^}]*heroPicking = false', main_qml) is not None
-            and re.search(r'if \(gameClient\.inGame\) \{[^}]*heroPicking = false', main_qml) is not None)
+            and re.search(r'onHeroPickDoneChanged\(\)[^}]*gameClient\.heroPickDone[^}]*'
+                          r'heroPicking = false', main_qml) is not None)
     r.check("V4-21d/未新增 Q_PROPERTY 承接 heroPicking（纯 UI 本地态，双端头文件去注释）",
             "heroPicking" not in code_only(read(GAME_H))
             and "heroPicking" not in code_only(read(MOCK_H)))
@@ -527,26 +535,32 @@ def check_ch4_review():
             "readonly property bool pve: Number(gameClient.sessionId) > 0" in hp
             and 'AppUi.matchKind === "pve"' not in hp,
             "旧实现会让普通场也显示 AI 座位并丢失「身份分配中…」")
+    # ★2026-11-22 选将页重构（用户实测：胶囊文字互相压字）：身份占位改成单行
+    #   Text（恒显），座位条改为「按内容自适应宽度 + 状态圆点」，同一 roleArea 内
+    #   上下分锚。判据随结构更新，但锁定的红线不变：身份占位不得被 PVE 分支隐藏、
+    #   身份区与座位条不得重叠。
     seg = ""
-    if "id: roleHint" in hp and 'text: "身份分配中…"' in hp:
-        seg = hp[hp.find("id: roleHint"):hp.find('text: "身份分配中…"')]
-    r.check("V4-22b/身份占位「身份分配中…」恒显（roleHint Column 无 visible 限制）",
+    if "id: roleHint" in hp and 'text: "身份分配中…' in hp:
+        seg = hp[hp.find("id: roleHint"):hp.find('text: "身份分配中…')]
+    r.check("V4-22b/身份占位「身份分配中…」恒显（roleHint 无 visible 限制）",
             seg != "" and "visible:" not in seg,
             "身份占位被 visible: !root.pve 隐藏，PVE 下 V4-22 不成立")
-    r.check("V4-22c/PVE AI 座位条与身份占位上下分层（双端 verticalCenterOffset + chipH 上限）",
-            hp.count("anchors.verticalCenterOffset") >= 2
+    r.check("V4-22c/PVE AI 座位条与身份占位上下分层（同一 roleArea 内 top/bottom 分锚）",
+            "anchors.top: parent.top" in seg
+            and "id: pveStrip" in hp
+            and "anchors.bottom: parent.bottom" in hp
             and "readonly property real chipH" in hp,
             "分层缺失会重演 1280×800 叠字缺陷")
     # ★复审取证新暴露的普通场缺陷：旧胶囊宽度写死 caption*6.4，单行塞
     #   「N 号位 · 选将中」在 8 人时溢出边框并压住身份占位第二行。
-    r.check("V4-22d/普通场座位胶囊宽度自适应 + 两行文本 + elide（零溢出零叠字）",
-            "readonly property real chipW" in hp
-            and "anchors.right: backWrap.left" in hp
-            and "anchors.verticalCenterOffset: -roleArea.height * 0.24" in hp
-            and 'text: self ? "你" : (index + 1) + " 号位"' in hp
-            and 'text: picked ? "已选" : "选将中"' in hp
+    #   ★2026-11-22：改为内容自适应宽度 + 状态圆点（不再用长文案「选将中」）。
+    r.check("V4-22d/座位胶囊按内容自适应宽度 + 状态圆点（零溢出零叠字）",
+            'width: seatBody.implicitWidth + SgsTheme.size("gapSm") * 2' in hp
+            and 'width: aiBody.implicitWidth + SgsTheme.size("gapSm") * 2' in hp
+            and 'text: self ? "你" : (index + 1) + " 号"' in hp
+            and "readonly property real dotSize" in hp
             and "SgsTheme.font.caption * 6.4" not in hp,
-            "固定宽单行胶囊会重演溢出叠字（修复 PVE 误判后该分支才可见）")
+            "固定宽胶囊会重演溢出叠字（修复 PVE 误判后该分支才可见）")
     # ★候选卡三件套：原单行 Row 把中文名限死 cardW*0.5，正式构建里
     #   kingdomName / maxHp 必然存在，三件相加会溢出 115px 金框。
     # ★第 9 章把候选卡迁入 ask/HeroPickPanel.qml（9.2 第 17 行「HeroPickPage 整页承载

@@ -249,6 +249,16 @@ QtObject {
         readonly property int marqueeSpeed: root._int("anim.marqueeSpeed", 40)
     }
 
+    // 公告横幅有限通知参数（4.5.3 A / 2026-11-22）
+    //   bannerRepeat  ：滚动 / 停留次数（到次即收起）
+    //   bannerDwellMs ：正文装得下时每轮静态停留时长
+    //   bannerMaxMs   ：整条横幅最长展示时长（兜底上限，到点必收）
+    readonly property QtObject announce: QtObject {
+        readonly property int bannerRepeat: Math.max(1, root._int("announce.bannerRepeat", 3))
+        readonly property int bannerDwellMs: Math.max(300, root._int("announce.bannerDwellMs", 2200))
+        readonly property int bannerMaxMs: Math.max(1000, root._int("announce.bannerMaxMs", 45000))
+    }
+
     // 4.1 / 7.1.3 交互时序（非动效，reduceMotion 不影响）
     readonly property QtObject timing: QtObject {
         // 7.1.3 ②：MatchPage 最短展示时长，默认 900ms。

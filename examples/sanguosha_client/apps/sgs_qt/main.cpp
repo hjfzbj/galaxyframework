@@ -996,6 +996,12 @@ int main(int argc, char* argv[]) {
         const int ri = args.indexOf(QStringLiteral("--replay"));
         if (ri >= 0 && ri + 1 < args.size()) replayFile = args.at(ri + 1);
         engine.rootContext()->setContextProperty(QStringLiteral("startupReplayFile"), replayFile);
+        // ★第 10 章 M10-11 诊断开关 `--replay-autoplay`：配合 `--replay <file>` 一进页面
+        //   就按 2× 速度播放，供无交互桌面的验收取证（事件是否重演、BGM 是否静音）。
+        //   只读自检：不改录像内容、不写任何状态；不加该开关行为完全不变。
+        engine.rootContext()->setContextProperty(
+            QStringLiteral("startupReplayAutoplay"),
+            QCoreApplication::arguments().contains(QStringLiteral("--replay-autoplay")));
     }
 
     // ★诊断开关 `--match-kind <pve|comingSoon>`：只用于把 MatchPage 钉到某一态取证据。

@@ -97,6 +97,9 @@ class GameClient : public QObject {
     Q_PROPERTY(int  matchWaitSec READ matchWaitSec NOTIFY matchStateChanged)
     // —— 对局 ——
     Q_PROPERTY(bool inGame READ inGame NOTIFY gameStateChanged)
+    // ★2026-11-24 官方选将流程：全员选将完成（GameStart 事件到达）。
+    //   选将浮层/「等待其他玩家选将」条据此收口；开局身份提示也延后到此刻。
+    Q_PROPERTY(bool heroPickDone READ heroPickDone NOTIFY heroPickDoneChanged)
     Q_PROPERTY(int  mySeat READ mySeat NOTIFY selfSeatUpdated)
     Q_PROPERTY(QVariantMap selfSeatInfo READ selfSeatInfo NOTIFY selfSeatUpdated)
     Q_PROPERTY(HandCardsModel* handCards READ handCards NOTIFY handCardsUpdated)
@@ -121,6 +124,11 @@ class GameClient : public QObject {
     // —— 排行榜/公告/聊天 ——
     Q_PROPERTY(QAbstractListModel* leaderboard READ leaderboard NOTIFY leaderboardUpdated)
     Q_PROPERTY(QVariantList announcements READ announcements NOTIFY announcementsUpdated)
+    // ★0x1023：服务端主动推送的横幅（与 0x1020 公告列表是两套机制）
+    Q_PROPERTY(QString bannerText READ bannerText NOTIFY bannerChanged)
+    Q_PROPERTY(int bannerSeq READ bannerSeq NOTIFY bannerChanged)
+    Q_PROPERTY(int bannerRepeat READ bannerRepeat NOTIFY bannerChanged)
+    Q_PROPERTY(int bannerSpeed READ bannerSpeed NOTIFY bannerChanged)
     Q_PROPERTY(ChatListModel* chatMessages READ chatMessages NOTIFY chatReceived)
     Q_PROPERTY(bool recordEnabled READ recordEnabled WRITE setRecordEnabled NOTIFY recordEnabledChanged)
     // —— 第 12 章 F-49：录像回放（纯本地，不联网、不重新结算）——
@@ -163,6 +171,7 @@ public:
     bool inMatch() const { return inMatch_; }
     int  matchWaitSec() const { return matchWaitSec_; }
     bool inGame()    const { return inGame_; }
+    bool heroPickDone() const { return heroPickDone_; }
     int  mySeat()    const { return mySeat_; }
     QVariantMap selfSeatInfo() const { return selfSeatInfo_; }
     HandCardsModel* handCards() const { return handCardsModel_; }
@@ -176,6 +185,11 @@ public:
     QVariantMap askState() const { return askState_; }               // C-06
     QAbstractListModel* leaderboard() const;
     QVariantList announcements() const { return announcements_; }
+    // ★0x1023 横幅推送态；空串 = 当前没有横幅（不显示、不占位）
+    QString bannerText() const { return bannerText_; }
+    int bannerSeq() const { return bannerSeq_; }
+    int bannerRepeat() const { return bannerRepeat_; }
+    int bannerSpeed() const { return bannerSpeed_; }
     ChatListModel* chatMessages() const { return chatModel_; }
     bool recordEnabled() const { return recordEnabled_; }
     void setRecordEnabled(bool v);
@@ -379,6 +393,7 @@ signals:
     void ownerChanged(int ownerSeat, bool isSelf);
     void matchStateChanged();
     void gameStateChanged();
+    void heroPickDoneChanged();
     void selfSeatUpdated();
     void handCardsUpdated();
     void askReceived(QVariant ask);
@@ -395,6 +410,7 @@ signals:
     void gameOver(QVariant result);
     void leaderboardUpdated();
     void announcementsUpdated();
+    void bannerChanged();            // 0x1023：横幅开始/结束（text 空串=结束）
     void chatReceived(QVariant msg);
     void recordEnabledChanged();
     // —— 第 12 章 F-49：回放态 ——
@@ -433,6 +449,11 @@ signals:
     void leaderboardRefreshed(QVariantMap info);                    // 0x1062
     void gameLogReceived(quint64 seq, QString text);                // 0x1112
 
+protected:
+    // ★0x1023 横幅推送的应用入口：线上解码与 Mock 模拟共用同一份逻辑。
+    //   text 为空串 = 清除横幅；durationMs>0 时到点自动清除（防横幅永不消失）。
+    void applyBannerPush(const QString& text, int repeat, int speed, int durationMs);
+
 private:
     void onMessage(quint16 msgId, const QByteArray& payload);
     void applyStart(const QByteArray& p);
@@ -466,6 +487,7 @@ private:
     void onChangeNicknameRsp(const QByteArray& p);      // 0x1004
     void onAnnouncementListRsp(const QByteArray& p);    // 0x1020
     void onAnnouncementChangedPush(const QByteArray& p);// 0x1022
+    void onBannerPush(const QByteArray& p);              // 0x1023 服务端定时横幅
     void onGetModeInfoRsp(const QByteArray& p);         // 0x1040
     void onQueryRoomRsp(const QByteArray& p);           // 0x1042
     void onStartGameRsp(const QByteArray& p);           // 0x1044
@@ -523,6 +545,7 @@ private:
     QTimer* matchTimer_ = nullptr;
 
     bool connected_=false, loggedIn_=false, inRoom_=false, inGame_=false;
+    bool heroPickDone_ = false;
     bool allReady_=false, isOwner_=false;
     bool selfReady_=false, pendingReady_=false;
     // ★2026-11-16 用户实测缺陷：等待房点「离开」弹「您不在房间中」。
@@ -596,6 +619,12 @@ private:
     QVariantMap roomInfo_;
     QVariantMap selfSeatInfo_;
     QVariantList announcements_;
+    // ★0x1023 横幅推送态（服务端定时下发；与公告列表无关）
+    QString bannerText_;
+    int bannerSeq_ = 0;
+    int bannerRepeat_ = 0;      // 0 = 用客户端主题缺省
+    int bannerSpeed_ = 0;       // 0 = 用客户端主题缺省
+    QTimer* bannerClearTimer_ = nullptr;
     QString myNickname_;
     QString user_, pwd_, mode_, modeId_, roomLabel_;
     QString recordDir_, jsonLogPath_, recordPath_;

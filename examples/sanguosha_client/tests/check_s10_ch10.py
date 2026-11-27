@@ -738,6 +738,66 @@ if os.path.isfile(PLAN):
 else:
     r.check("C10-18j/方案书第 10 章不引用不存在的落位路径", False, "缺方案书：%s" % PLAN)
 
+# ============================================================ 2026-11-21 收尾复审补齐
+print("\n[10.3.5 / 10.3.4 收尾复审]")
+
+ROLE_BADGE = os.path.join(QML, "components", "RoleBadge.qml")
+REPLAY_PAGE = os.path.join(QML, "pages", "ReplayPage.qml")
+AUDIO_CPP = os.path.join(APP, "audio", "SgsAudioProvider.cpp")
+STAGE_SRC = code(STAGE_SCENE)
+PROC_SRC = code(PROC_CARD)
+ROLE_SRC = code(ROLE_BADGE) if os.path.isfile(ROLE_BADGE) else ""
+GAME_SRC = code(GAME)
+MAIN_SRC = code(MAIN_CPP)
+REPLAY_SRC = code(REPLAY_PAGE) if os.path.isfile(REPLAY_PAGE) else ""
+AUDIO_SRC = code(AUDIO_CPP) if os.path.isfile(AUDIO_CPP) else ""
+
+# 10.3.5 ENTER「牌位从来源座位 / 手牌区平移飞入」：既查 fx 层真的用 Translate 飞行，
+#   也查页面真的把来源几何换算并传下来（源—果配对）；reduceMotion 必须直接落位。
+r.check("C10-19a/StageScene 入场飞行（Translate + sourcePoint + reduceMotion 落位）",
+        "property point sourcePoint" in STAGE_SRC
+        and "root.sourcePoint.x - c.x" in STAGE_SRC
+        and "mapToItem(root" in STAGE_SRC
+        and "flyIn.restart()" in STAGE_SRC
+        and "root.reduceMotion || root.sourcePoint.x < 0" in STAGE_SRC,
+        "缺 sourcePoint / flight / reduceMotion 任一")
+r.check("C10-19b/GamePage 换算来源座位几何并传入 StageScene",
+        "function stageEnterPoint" in GAME_SRC
+        and "stageScene.mapFromItem(seatRing" in GAME_SRC
+        and "root.stageSourcePoint = root.stageEnterPoint" in GAME_SRC
+        and "sourcePoint: root.stageSourcePoint" in GAME_SRC,
+        "缺 stageEnterPoint / 绑定")
+
+# 10.3.5 DISCARD「平移向弃牌堆」：必须真的是位移（Translate.x），不是只淡出。
+r.check("C10-19c/处理区 DISCARD 向弃牌堆平移（Translate.x，非仅淡出）",
+        re.search(r"root\.phase === \"DISCARD\"[\s\S]{0,160}?SgsTheme\.dp\(72\)",
+                  PROC_SRC) is not None,
+        "DISCARD 无 x 位移")
+
+# 10.3.4 B / 10.1 第 9 行「身份徽章翻转亮明」：翻转动画 + 中点换字 + reduceMotion 直落。
+r.check("C10-19d/阵亡身份徽章翻转亮明（revealFlip + 中点换字 + reduceMotion）",
+        "SequentialAnimation" in ROLE_SRC and "_flipScaleX" in ROLE_SRC
+        and "_shownRevealed" in ROLE_SRC
+        and "root._shownRevealed ? root._shownRole : 255" in ROLE_SRC
+        and "SgsTheme.reduceMotion" in ROLE_SRC
+        and "xScale: root._flipScaleX" in ROLE_SRC,
+        "缺翻转动画或仍用 revealed/role 直出")
+
+# 10.3.2「逐事件打点」扩展到音频：SGS_DEBUG 下 id + 实际落地档位可取证（M10-7）。
+r.check("C10-19e/音频播放逐次打点（SGS_DEBUG + 六档位）",
+        "audio.play id=" in AUDIO_SRC and "SGS_DEBUG" in AUDIO_SRC
+        and all(t in AUDIO_SRC for t in
+                ("FILE", "SYNTH", "SILENT", "NODEV", "NOFMT", "MUTED")),
+        "缺打点或档位")
+
+# M10-11 取证口：--replay-autoplay 只自动播一次，且真调 replayPlay。
+r.check("C10-19f/录像回放自动播放诊断口（--replay-autoplay 只读）",
+        '"--replay-autoplay"' in MAIN_SRC and "startupReplayAutoplay" in MAIN_SRC
+        and "function maybeAutoPlay" in REPLAY_SRC
+        and "gameClient.replayPlay()" in REPLAY_SRC
+        and "root.autoPlayed" in REPLAY_SRC,
+        "缺开关或未接到 replayPlay")
+
 # ============================================================ 验收文档
 print("\n[验收文档]")
 

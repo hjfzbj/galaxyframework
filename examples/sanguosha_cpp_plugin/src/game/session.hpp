@@ -38,6 +38,15 @@ namespace sgs_plugin {
 constexpr int kStepBudget = 2000;
 // 每拍最多处理的 AI 决策次数（AI yield 配额）
 constexpr int kAiDecisionsPerTick = 2;
+// ★2026-11-25 AI 思考节拍（拟人化）：有真人在场时，AI 每次出牌/响应间隔
+//   **1–3 秒随机**（用户实测要求：AI 操作节奏要和真人一样，不能瞬间连打）。
+//   选将期 2–3 秒随机，保证客户端匹配动画结束后仍能看到「主公正在选将…」阶段。
+//   全员 AI/托管（收尾局）时才允许按 tick 快速推进 kAiIdleThinkMs。
+constexpr int64_t kAiThinkMinMs = 1000;
+constexpr int64_t kAiThinkMaxMs = 3000;
+constexpr int64_t kAiHeroThinkMinMs = 2000;
+constexpr int64_t kAiHeroThinkMaxMs = 3000;
+constexpr int64_t kAiIdleThinkMs = 80;
 // 超时判定宽限：deadline + 200ms 才判超时（ticker 为 200ms 一拍）
 constexpr int64_t kTickGraceMs = 200;
 
@@ -179,6 +188,15 @@ private:
     std::map<int, HeroPickPending> hero_pick_pending_;
     std::map<int, std::vector<std::string>> hero_candidates_;
     bool all_hero_picked_ = false;
+    // ★2026-11-25 思考节拍：下一次允许 AI 决策的时间点 + 每座位选将思考到期时刻
+    //   （选将按座位独立计时，避免多个 AI 串行累加）
+    int64_t ai_think_until_ms_ = 0;
+    std::map<int, int64_t> hero_pick_think_at_;
+    // ★思考时长随机源：**独立**于 engine 的 rng_（思考时长不参与规则结算，
+    //   若混用同一随机数发生器，同一 seed 的洗牌序列会随实时 tick 漂移，
+    //   确定性回放（S5.5）随之失效）。
+    uint64_t think_rand_ = 0;
+    int64_t next_think_delay_ms(int64_t min_ms, int64_t max_ms);
 
     uint64_t seq_ = 0;                       // 全局 seq（event_seq / ask_seq 共用）
     bool     alive_ = true;

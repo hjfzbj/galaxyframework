@@ -29,7 +29,9 @@ Item {
         }
         title.text = roleTxt.length > 0 ? "阵亡 · " + roleTxt : "阵亡";
         box.x = r.x;
-        box.y = r.y + r.h * 0.35;
+        // 10.1 第 9 行：「阵亡」标在**目标座位上方**（原实现落在 r.y + 35%，
+        //   正好压在座位卡标题条上，既不合口径也会被卡面盖住看不清）。
+        box.y = Math.max(0, r.y - SgsTheme.dp(28) - SgsTheme.dp(4));
         box.width = r.w;
         box.height = SgsTheme.dp(28);
         box.visible = true;
@@ -37,6 +39,7 @@ Item {
             console.log("fx.death.tag seat=" + seat + " text=" + title.text
                         + " at=" + Math.round(box.x) + "," + Math.round(box.y)
                         + " " + Math.round(box.width) + "x" + Math.round(box.height));
+        if (root.trace) stateTimer.restart();
 
         if (root.reduceMotion) { box.opacity = 0.9; hideTimer.restart(); return; }
         fadeIn.restart();
@@ -76,8 +79,24 @@ Item {
 
     Timer {
         id: hideTimer
-        interval: 2600
+        // ★`--shot-hold-fx` 会把淡入时长放大 8 倍（SgsTheme.holdScale）。显示保持
+        //   时长若仍写死 2600ms，慢放时标签会在淡入完成前被隐藏 —— 取证截图只能
+        //   拍到半透明残影。故保持时长按同一比例缩放；正常启动 holdScale=1 不变。
+        interval: Math.round(2600 * (SgsTheme.holdScale > 0 ? SgsTheme.holdScale : 1))
         repeat: false
         onTriggered: box.visible = false
+    }
+
+    // 取证：700ms 后回报标签的实际可见性与不透明度（排查"画了但看不见"）
+    Timer {
+        id: stateTimer
+        interval: 700
+        repeat: false
+        onTriggered: console.log("fx.death.state visible=" + box.visible
+                                 + " opacity=" + box.opacity.toFixed(2)
+                                 + " z=" + root.z
+                                 + " parentZ=" + (root.parent ? root.parent.z : -999)
+                                 + " rect=" + Math.round(box.x) + "," + Math.round(box.y)
+                                 + "," + Math.round(box.width) + "x" + Math.round(box.height))
     }
 }

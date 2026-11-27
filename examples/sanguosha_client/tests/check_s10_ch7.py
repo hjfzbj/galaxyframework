@@ -381,9 +381,13 @@ def check_match_page():
     r.check("V7-5m/reduceMotion 直接终态（环不转 / 胶囊全亮 / 不做渐隐，三处实接）",
             mp_code.count("SgsTheme.reduceMotion") >= 3,
             "reduceMotion 仅在注释里出现（动效未真正受控）")
-    r.check("V7-5n/成功后转 HeroPickPage（不另写 PVE 选将页）",
-            "HeroPick" in mp or "heroPick" in mp or "AppUi.goPage" in mp,
-            "未转复用页")
+    # ★2026-11-25 官方流程：匹配页演完 AI 逐个加入后**退出匹配态**，
+    #   `inGame=true` 已置位，route.js 自然落到对局页面（选将改为对局页内浮层）。
+    r.check("V7-5n/成功后退出匹配态、由路由落到对局页面（不再整页跳选将）",
+            "AppUi.matching = false" in mp_code
+            and "对局页面" in mp
+            and "HeroPick" not in mp_code,
+            "未按期退出匹配页或仍在跳转旧选将页")
     r.check("V7-5o/主题色值零字面量（走 SgsTheme）",
             not re.search(r'color:\s*"#', mp_code), "出现写死色值")
     r.check("V7-5p/像素零写死（走 SgsTheme.size/font）",

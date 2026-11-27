@@ -110,6 +110,10 @@ uint64_t g_hot_reload_timer = 0;
 // S7：每日排行榜快照 cron job id（shutdown 无需撤销：框架随插件卸载清理 cron 表，
 //   但**全局定时器**必须显式 cancel——见 global_task_queue.hpp 的说明）。
 uint64_t g_snapshot_cron_job = 0;
+// ★0x1023 定时横幅 cron job id + 自增序号（方案书 6.3）。
+//   横幅只在 cron 命中时主动广播一次，不持久化、不重放。
+uint64_t g_banner_cron_job = 0;
+uint32_t g_banner_seq = 0;
 
 // ---------------------------------------------------------------------------
 // 业务错误码（方案书 2.4.2：插件自定义码从 10000 起，避开框架的 6105 上限）
@@ -633,6 +637,8 @@ GalaxyBuffer handle_change_nickname(const GalaxyRuntimeContext* ctx, int32_t pla
 constexpr uint16_t kMsgAnnouncementList = 0x1020;
 // 0x1022 为单向推送，无对应 Req，故**不注册 handler**。
 constexpr uint16_t kMsgAnnouncementChanged = 0x1022;
+// ★0x1023：服务端定时横幅（单向推送，无 Req，不注册 handler）。
+constexpr uint16_t kMsgBannerPush = 0x1023;
 
 constexpr int32_t kErrAnnouncementBadRequest = 10030;
 
@@ -717,6 +723,37 @@ void push_announcement_changed(uint32_t revision, int32_t enabled_count) {
                  revision, enabled_count);
     } catch (...) {
         log_error("0x1022: exception -> push skipped");
+    }
+}
+
+// 0x1023 定时横幅推送：与 0x1022 同一套自构帧规则（broadcastGlobal 只裸写字节）。
+// ★只在 cron 命中的那一刻调用：不缓存、不重放、客户端启动时不会补发。
+void push_banner() {
+    if (g_api_ == nullptr || g_api_->broadcastGlobal == nullptr) return;
+    const auto& cfg = config().banner;
+    if (!cfg.enabled || cfg.text.empty() || cfg.cron.empty()) return;
+    try {
+        codec::BannerPush push;
+        push.banner_id = ++g_banner_seq;
+        push.text = cfg.text;
+        push.duration_ms = cfg.duration_sec * 1000;
+        push.repeat = cfg.repeat;
+        push.speed_px_s = cfg.speed_px_s;
+        std::vector<uint8_t> body;
+        if (!codec::encode_banner_push(push, &body) || body.empty()) {
+            log_error("0x1023: encode failed -> banner push skipped");
+            return;
+        }
+        std::vector<uint8_t> frame = codec::make_push_frame(kMsgBannerPush, body);
+        if (frame.empty()) {
+            log_error("0x1023: frame build failed -> banner push skipped");
+            return;
+        }
+        g_api_->broadcastGlobal(frame.data(), static_cast<int32_t>(frame.size()));
+        log_info("0x1023: banner push sent (id=%u, %d ms, repeat=%d, speed=%d)",
+                 push.banner_id, push.duration_ms, push.repeat, push.speed_px_s);
+    } catch (...) {
+        log_error("0x1023: exception -> banner push skipped");
     }
 }
 
@@ -3400,6 +3437,11 @@ void on_cron_job(const GalaxyRuntimeContext* ctx, uint64_t jobId) noexcept {
         lb::on_snapshot_cron();
         return;
     }
+    // ★0x1023：定时横幅（按本地时间 cron；命中即全局广播一次）。
+    if (g_banner_cron_job != 0 && jobId == g_banner_cron_job) {
+        push_banner();
+        return;
+    }
     log_debug("cron job fired: %llu", static_cast<unsigned long long>(jobId));
 SGS_CATCH_VOID("on_cron_job")
 }
@@ -4366,6 +4408,22 @@ GALAXY_PLUGIN_EXPORT GALAXY_CDECL const GalaxyHooks* galaxy_plugin_init(
         }
     }
 
+    // ★0x1023 定时横幅：仅在配置 enabled 且 cron/text 非空时注册（缺省关闭）。
+    //   cron 按本地时间解释；命中那一刻全局广播一次，不缓存、不重放。
+    if (g_api_->scheduleCronJob != nullptr && config().banner.enabled
+            && !config().banner.cron.empty() && !config().banner.text.empty()) {
+        g_banner_cron_job = g_api_->scheduleCronJob(config().banner.cron.c_str());
+        if (g_banner_cron_job == 0) {
+            log_warn("scheduleCronJob failed for banner '%s': banner push disabled",
+                     config().banner.cron.c_str());
+        } else {
+            log_info("banner push cron registered (id=%llu, '%s', repeat=%d, speed=%d)",
+                     static_cast<unsigned long long>(g_banner_cron_job),
+                     config().banner.cron.c_str(),
+                     config().banner.repeat, config().banner.speed_px_s);
+        }
+    }
+
     // ---- S7：排行榜 ----
     // ① 建榜（global strand）。resetSchedule 传空串 = 累计分不自动重置。
     lb::init_board();
@@ -4523,6 +4581,14 @@ GALAXY_PLUGIN_EXPORT GALAXY_CDECL void galaxy_plugin_shutdown(void) {
                      static_cast<unsigned long long>(g_registry_cron_job));
         }
         g_registry_cron_job = 0;
+
+        // ①c 注销定时横幅 cron（★同上）。
+        if (g_banner_cron_job != 0 && g_api_->cancelCronJob != nullptr) {
+            g_api_->cancelCronJob(g_banner_cron_job);
+            log_info("banner push cron cancelled (id=%llu)",
+                     static_cast<unsigned long long>(g_banner_cron_job));
+        }
+        g_banner_cron_job = 0;
 
         // ② 最后一次落盘昵称注册表（方案书 5.2 的"关停时 flush"）。
         std::string e;
