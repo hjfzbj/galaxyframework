@@ -1,9 +1,21 @@
 // log/log_sink_console.cpp
 //
 // Console log sink: writes formatted lines to stdout, optionally coloured.
+//
+// Colour policy (industry convention for server consoles, e.g. spdlog):
+// ordinary levels use the terminal's DEFAULT colour so the console is not
+// painted green/blue for routine traffic; only exceptional levels are
+// highlighted:
+//   DEBUG -> dim grey (de-emphasised verbosity)
+//   INFO  -> default terminal colour (no colour escape at all)
+//   WARN  -> yellow
+//   ERROR -> red
+//   FATAL -> bold white on red background
+// All console output goes through platform::console_write(), which
+// serialises colour-set + write + colour-reset in one critical section so
+// concurrent writers (banner, console commands) can neither split a log line
+// nor inherit its colour.
 #include "log/log_sink.hpp"
-
-#include <cstdio>
 
 #include "utils/platform/platform.hpp"
 
@@ -19,19 +31,14 @@ public:
         // Determine colour from the level tag embedded in the formatted line.
         // The line format is "... [LEVEL] ...". We peek at the first '[' to
         // pick a colour; this avoids threading the level through separately.
-        if (color_) {
-            platform::ConsoleColour c = colour_for(formatted_line);
-            if (c != platform::ConsoleColour::Reset) {
-                platform::set_console_colour(c);
-            }
-        }
-        std::fputs(formatted_line.c_str(), stdout);
-        if (color_) {
-            platform::reset_console_colour();
-        }
+        platform::ConsoleColour c =
+            color_ ? colour_for(formatted_line) : platform::ConsoleColour::Reset;
+        platform::console_write(formatted_line, c);
     }
 
-    void flush() override { std::fflush(stdout); }
+    void flush() override {
+        // console_write() already flushes stdout per line; nothing to do.
+    }
 
 private:
     static platform::ConsoleColour colour_for(const std::string& line) {
@@ -41,10 +48,11 @@ private:
         auto close = line.find(']', open);
         if (close == std::string::npos) return platform::ConsoleColour::Reset;
         std::string tag = line.substr(open + 1, close - open - 1);
-        if (tag == "ERROR" || tag == "FATAL") return platform::ConsoleColour::Red;
-        if (tag == "WARN") return platform::ConsoleColour::Yellow;
-        if (tag == "INFO") return platform::ConsoleColour::Green;
+        if (tag == "FATAL") return platform::ConsoleColour::WhiteOnRed;
+        if (tag == "ERROR") return platform::ConsoleColour::Red;
+        if (tag == "WARN")  return platform::ConsoleColour::Yellow;
         if (tag == "DEBUG") return platform::ConsoleColour::Grey;
+        // INFO and anything unknown: terminal default (no colour).
         return platform::ConsoleColour::Reset;
     }
 

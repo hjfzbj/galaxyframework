@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -212,28 +213,116 @@ bool stdout_is_tty() {
 #endif
 }
 
+// Serialises ALL console output (coloured log lines, the startup banner,
+// console-command replies) so that no writer can interleave mid-line and no
+// colour can bleed onto another writer's text. Recursive so a ConsoleBlock
+// holder may also call console_write() inside the block.
+std::recursive_mutex& console_mutex() {
+    static std::recursive_mutex m;
+    return m;
+}
+
+#if defined(_WIN32)
+// The console's ORIGINAL attribute word (captured before any colouring).
+// "Reset" must restore THIS, not just emit SGR 0: the legacy Windows VT
+// translator maps SGR 0 to attribute 0x00 (black on black), which would make
+// every ordinary (uncoloured) line invisible after a coloured one.
+WORD console_original_attr() {
+    static const WORD attr = []() -> WORD {
+        HANDLE hh = GetStdHandle(STD_OUTPUT_HANDLE);
+        CONSOLE_SCREEN_BUFFER_INFO info{};
+        if (hh != INVALID_HANDLE_VALUE &&
+            GetConsoleScreenBufferInfo(hh, &info)) {
+            return info.wAttributes;
+        }
+        return static_cast<WORD>(FOREGROUND_RED | FOREGROUND_GREEN |
+                                 FOREGROUND_BLUE);
+    }();
+    return attr;
+}
+
+// Translate a console attribute WORD into an SGR parameter string
+// ("37;40" style) so the VT path can restore the original colour exactly.
+std::string sgr_from_attr_word(WORD attr) {
+    const int fg = attr & 0x0F;
+    const int bg = (attr >> 4) & 0x07;
+    const int fg_base = fg & 0x07;
+    const bool fg_bright = (fg & 0x08) != 0;
+    std::string s = std::to_string((fg_bright ? 90 : 30) + fg_base);
+    s += ";";
+    s += std::to_string(40 + bg);
+    return s;
+}
+#endif
+
 void set_console_colour(ConsoleColour c) {
 #if defined(_WIN32)
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     if (h == INVALID_HANDLE_VALUE) return;
-    WORD attr = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE;
+    // Prefer ANSI VT sequences on modern Windows 10+ consoles: one code path
+    // for every platform, and the output stays greppable when captured by
+    // tools that preserve escape sequences. Fall back to the legacy
+    // SetConsoleTextAttribute when VT processing is unavailable.
+    static const bool vt_ok = [] {
+        HANDLE hh = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (hh == INVALID_HANDLE_VALUE) return false;
+        DWORD mode = 0;
+        if (!GetConsoleMode(hh, &mode)) return false;
+        return SetConsoleMode(hh, mode | 0x0004 /*ENABLE_VIRTUAL_TERMINAL_PROCESSING*/) != 0;
+    }();
+    if (vt_ok) {
+        // Reset restores the ORIGINAL attribute explicitly (see
+        // console_original_attr) instead of SGR 0 -- the legacy Windows VT
+        // translator renders SGR 0 as black-on-black.
+        static const std::string default_sgr =
+            sgr_from_attr_word(console_original_attr());
+        const char* code = default_sgr.c_str();
+        switch (c) {
+            // Bright ANSI codes (9x) so the VT path renders the SAME
+            // attributes as the legacy SetConsoleTextAttribute fallback
+            // (which sets the INTENSITY bit): 31/33 would render dark
+            // red/yellow on Windows and diverge from the fallback.
+            case ConsoleColour::Reset:      code = default_sgr.c_str(); break;
+            case ConsoleColour::Red:        code = "91";     break;
+            case ConsoleColour::Green:      code = "92";     break;
+            case ConsoleColour::Yellow:     code = "93";     break;
+            case ConsoleColour::Grey:       code = "90";     break;
+            case ConsoleColour::WhiteOnRed: code = "97;41";  break;
+        }
+        std::fputs("\033[", stdout);
+        std::fputs(code, stdout);
+        std::fputc('m', stdout);
+        return;
+    }
+    WORD attr = console_original_attr();
     switch (c) {
         case ConsoleColour::Reset:
-        case ConsoleColour::Grey:   attr = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE; break;
+            attr = console_original_attr();
+            break;
+        case ConsoleColour::Grey:
+            // Dark grey = intensity-only foreground (dimmer than the default
+            // light-grey text colour, which is RGB without INTENSITY).
+            attr = static_cast<WORD>(FOREGROUND_INTENSITY);
+            break;
         case ConsoleColour::Red:    attr = FOREGROUND_RED | FOREGROUND_INTENSITY; break;
         case ConsoleColour::Green:  attr = FOREGROUND_GREEN | FOREGROUND_INTENSITY; break;
         case ConsoleColour::Yellow: attr = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_INTENSITY; break;
+        case ConsoleColour::WhiteOnRed:
+            attr = FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE |
+                   FOREGROUND_INTENSITY | BACKGROUND_RED;
+            break;
     }
     SetConsoleTextAttribute(h, attr);
 #else
     if (!stdout_is_tty()) return;
     const char* code = "0";
     switch (c) {
-        case ConsoleColour::Reset:  code = "0";   break;
-        case ConsoleColour::Red:    code = "31";  break;
-        case ConsoleColour::Green:  code = "32";  break;
-        case ConsoleColour::Yellow: code = "33";  break;
-        case ConsoleColour::Grey:   code = "90";  break;
+        case ConsoleColour::Reset:      code = "0";      break;
+        case ConsoleColour::Red:        code = "91";     break;
+        case ConsoleColour::Green:      code = "92";     break;
+        case ConsoleColour::Yellow:     code = "93";     break;
+        case ConsoleColour::Grey:       code = "90";     break;
+        case ConsoleColour::WhiteOnRed: code = "97;41";  break;
     }
     std::fputs("\033[", stdout);
     std::fputs(code, stdout);
@@ -243,6 +332,31 @@ void set_console_colour(ConsoleColour c) {
 
 void reset_console_colour() {
     set_console_colour(ConsoleColour::Reset);
+}
+
+void console_write(const std::string& text, ConsoleColour c) {
+    // Colour only on an interactive terminal: redirected output (log capture,
+    // tests, service wrappers) must stay clean text without escape codes.
+    const bool colour = (c != ConsoleColour::Reset) && stdout_is_tty();
+    std::lock_guard<std::recursive_mutex> lk(console_mutex());
+    if (colour) {
+        set_console_colour(c);
+    }
+    if (!text.empty()) {
+        std::fwrite(text.data(), 1, text.size(), stdout);
+    }
+    if (colour) {
+        reset_console_colour();
+    }
+    std::fflush(stdout);
+}
+
+ConsoleBlock::ConsoleBlock() {
+    console_mutex().lock();
+}
+
+ConsoleBlock::~ConsoleBlock() {
+    console_mutex().unlock();
 }
 
 bool read_console_line_nonblocking(std::string& out) {

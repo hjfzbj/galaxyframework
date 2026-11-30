@@ -631,7 +631,7 @@ CREATE INDEX idx_notifications_player ON notifications(player_id, read, created_
 | 日志线程（log_io） | 1（固定，不可配置） | 独立 `boost::asio::io_context` | 异步日志写入，通过 MPSC 无锁队列接收日志 |
 | 计算线程池 | 1~N（可配置） | 无（裸线程 + 任务队列） | CPU 密集型计算（bcrypt 哈希/校验），不依赖 Boost.Asio |
 | 控制台线程 | 1（固定，不可配置） | 无（裸线程，非阻塞轮询 stdin） | 运维命令输入，仅做文本解析与投递，不访问框架数据 |
-| HTTP 线程池 | 0~N（可配置，可禁用） | 独立 `boost::asio::io_context` | 异步 HTTP/HTTPS 请求（`httpRequest` API），对接第三方服务；`server.http_enabled=false` 时不启动（0 线程） |
+| HTTP 线程池 | 0~N（可配置，可禁用，默认禁用） | 独立 `boost::asio::io_context` | 异步 HTTP/HTTPS 请求（`httpRequest` API），对接第三方服务；`server.http_enabled=false`（默认）时不启动（0 线程） |
 
 **关键设计说明**：
 
@@ -662,7 +662,7 @@ CREATE INDEX idx_notifications_player ON notifications(player_id, read, created_
   - **★时区：cron 字段按本地时间解析**（标准 UNIX crontab 语义，与日志时间戳、启动 banner 口径一致，`cron_parser.cpp` 的 `to_local_tm()` 用 `localtime_r`/`localtime_s`）。**配置时直接按运维所在时区书写，无需换算**。示例：`0 19 * * *` = 每天本地 19:00（`scheduleCronJob` 内部仍换算为 epoch 毫秒后再 `startTimer`，定时器本身走 `steady_clock`，不受时区影响）。
   - **DST 边界（已知限制）**：本地时间语义下，实行夏令时的时区存在边界行为——春季拨快时被跳过的本地小时内不触发；秋季拨慢时重复的本地小时可能触发两次。中国（UTC+8，无夏令时）不受影响。
 
-**线程总数评估**：最低配置下共 7 个线程（1 主 + 1 数据库 + 1 日志 + 1 计算 + 1 控制台 + 2 HTTP，HTTP 默认启用）。当 `server.http_enabled=false`（不对接任何第三方服务）时，HTTP 线程池不启动，共 5 个线程。计算线程池与 HTTP 线程池可按需扩展以利用多核 CPU。
+**线程总数评估**：最低配置下共 5 个线程（1 主 + 1 数据库 + 1 日志 + 1 计算 + 1 控制台；HTTP 默认禁用，`server.http_enabled=false`）。当 `server.http_enabled=true`（对接第三方服务）时，额外启动 `http_threads`（默认 2）个 HTTP 线程，共 7 个线程。计算线程池与 HTTP 线程池可按需扩展以利用多核 CPU。
 
 **主线程数扩展限制（deferred item 43）**：`server.worker_threads > 1` 的多线程 main_io 模式存在**已知的 const-read 安全缺口**——全局状态虽由全局 strand 保护，但来自其他 strand 的 const 读尚未加固。启动时会打印 WARNING：
 
@@ -688,7 +688,7 @@ gaps (deferred item 43). Use worker_threads=1 for production safety.
 
 **全局 strand 性能监控**：框架内置全局 strand 任务队列长度监控——使用 `std::atomic<size_t>` 计数器，在 `boost::asio::post` 时递增，任务执行完成后递减。定时器每 10 秒采样一次当前队列长度，当超过 `server.global_strand_warn_threshold`（默认 500）时打印 WARNING 日志（含当前队列长度和近 10 秒平均增长速率），便于运维及时发现全局 strand 瓶颈。
 
-**HTTP 异步请求线程**：框架内置 HTTP 客户端（基于 Boost.Beast），运行业务逻辑通过 `httpRequest` API 发起异步 HTTP 请求（如对接第三方支付验证、外部 API 服务）。HTTP 请求在独立的 HTTP 线程池（由 `server.http_threads` 配置，默认 2）中执行，不阻塞主线程事件循环。请求完成后，回调函数通过 `boost::asio::post` 投递回调用方所在的 strand（全局 strand 或房间 strand）执行。若调用方生存期已结束（如房间已销毁），回调中 `weak_ptr` 校验失败，回调被安全丢弃。**可配置禁用**：通过 `server.http_enabled`（默认 `true`）控制是否启动 HTTP 客户端。设为 `false` 时不构造 `HttpClient`、不启动 HTTP 线程池（节省 `http_threads` 个线程），`httpRequest` 调用同步在调用方 strand 内以 `error = "http_disabled"` 返回，使插件代码可区分「功能关闭」与「网络故障」。适用于不对接任何第三方服务的游戏（如纯单机/局域网对战）。禁用时 `server.http_threads` / `http_max_concurrent` / `http_max_response_size` 配置项被忽略且不做校验，允许配置中省略或置 0。
+**HTTP 异步请求线程**：框架内置 HTTP 客户端（基于 Boost.Beast），运行业务逻辑通过 `httpRequest` API 发起异步 HTTP 请求（如对接第三方支付验证、外部 API 服务）。HTTP 请求在独立的 HTTP 线程池（由 `server.http_threads` 配置，默认 2）中执行，不阻塞主线程事件循环。请求完成后，回调函数通过 `boost::asio::post` 投递回调用方所在的 strand（全局 strand 或房间 strand）执行。若调用方生存期已结束（如房间已销毁），回调中 `weak_ptr` 校验失败，回调被安全丢弃。**可配置启用**：通过 `server.http_enabled`（默认 `false`）控制是否启动 HTTP 客户端。默认不启动：不构造 `HttpClient`、不启动 HTTP 线程池（节省 `http_threads` 个线程），`httpRequest` 调用同步在调用方 strand 内以 `error = "http_disabled"` 返回，使插件代码可区分「功能关闭」与「网络故障」。不对接任何第三方服务的游戏（如纯单机/局域网对战）保持默认即可零开销；需要对接时置为 `true`。禁用时 `server.http_threads` / `http_max_concurrent` / `http_max_response_size` 配置项被忽略且不做校验，允许配置中省略或置 0。
 
 **HTTP/HTTPS 协议支持**：客户端同时支持明文 `http://` 与加密 `https://` 两种 URL scheme（对标 Nakama 运行时 `nk.HttpRequest` 默认即支持 HTTPS）。HTTPS 复用项目 OpenSSL 依赖，使用单一共享 `boost::asio::ssl::context`（TLS 1.2 client，禁用 SSLv2/SSLv3/TLSv1/TLSv1.1），由 HTTP 线程池所有连接共享（`ssl::context` 本身线程安全）。SNI（Server Name Indication）按 URL 主机名设置，保证虚拟主机 TLS 端点取到正确证书（RFC 6066）。证书校验默认开启（`server.http_https_verify_peer`，默认 `true`，加载系统默认 CA 路径，**并执行 TLS 主机名校验** `ssl::host_name_verification`——仅校验信任链不够，证书的 SAN/CN 还须与 URL 主机名匹配，否则握手失败，行为对齐 Go `net/http` 默认），可配置关闭**仅用于**开发期自签证书调试，生产环境禁止关闭。明文 HTTP 默认端口 80，HTTPS 默认端口 443，URL 中显式端口会被原样使用并校验落在 [1, 65535]。TLS 握手失败（含主机名不匹配）以 `error = "tls_handshake_failed: <详情>"` 返回；SNI 设置失败以 `error = "tls_sni_failed"` 返回。**并发串行化**：每个在途请求独占一个 strand，其所有异步处理器（resolve/connect/handshake/write/read 及连接与总超时两个定时器）均绑定到该 strand，故 HTTP 线程池虽为多线程（`http_threads` 默认 2），单个请求的处理器不会并发执行（标准 Beast 多线程客户端模式）。
 
@@ -1405,7 +1405,7 @@ struct RuntimeContext {
   "server": {
     "worker_threads": 1,
     "compute_threads": 1,
-    "http_enabled": true,
+    "http_enabled": false,
     "http_threads": 2,
     "http_max_concurrent": 100,
     "http_max_response_size": 16777216,
@@ -1511,7 +1511,7 @@ struct RuntimeContext {
 - `security.access_token_expire_sec`：访问令牌有效期（默认 3600 秒 = 1 小时）。
 - `security.refresh_token_expire_sec`：刷新令牌有效期（默认 2592000 秒 = 30 天）。
 - `server.global_strand_warn_threshold`：全局 strand 任务队列告警阈值（默认 500），超过时打印 WARNING 日志。
-- `server.http_enabled`：HTTP 客户端启用开关（默认 `true`）。设为 `false` 时不构造 `HttpClient`、不启动 HTTP 线程池，`httpRequest` 调用同步在调用方 strand 内以 `error = "http_disabled"` 返回。适用于不对接任何第三方服务（OAuth 登录/支付验证/推送/外部 API）的游戏，可节省 `http_threads` 个线程。禁用时 `http_threads` / `http_max_concurrent` / `http_max_response_size` 被忽略且不做校验。HTTP 客户端是框架内置的通用能力（对标 Nakama `nk.HttpRequest`），具体的第三方对接策略（用哪个 provider、怎么校验）由插件在 `onCustomAuth` / `onPurchaseItem` / `onDeviceAuth` 等钩子中通过 `httpRequest` 自行实现。
+- `server.http_enabled`：HTTP 客户端启用开关（默认 `false`）。默认不构造 `HttpClient`、不启动 HTTP 线程池，`httpRequest` 调用同步在调用方 strand 内以 `error = "http_disabled"` 返回。需要对接第三方服务（OAuth 登录/支付验证/推送/外部 API）的游戏置为 `true`，可按需节省 `http_threads` 个线程（默认禁用即 0 线程）。禁用时 `http_threads` / `http_max_concurrent` / `http_max_response_size` 被忽略且不做校验。HTTP 客户端是框架内置的通用能力（对标 Nakama `nk.HttpRequest`），具体的第三方对接策略（用哪个 provider、怎么校验）由插件在 `onCustomAuth` / `onPurchaseItem` / `onDeviceAuth` 等钩子中通过 `httpRequest` 自行实现。
 - `server.http_threads`：HTTP 异步请求线程池大小（默认 2），用于执行 `httpRequest` API 的外部 HTTP/HTTPS 请求。
 - `server.http_max_concurrent`：HTTP 线程池最大并发请求数（默认 100），超过时新请求立即返回 `error = "too_many_requests"`。
 - `server.http_max_response_size`：HTTP/HTTPS 响应体大小上限（默认 16 MB，最小 1），超过即以 `error = "response_too_large"` 中止。

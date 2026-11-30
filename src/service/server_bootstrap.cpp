@@ -477,18 +477,40 @@ static std::vector<std::string> tokenize(const std::string& line) {
 // ---------------------------------------------------------------------------
 // Startup banner
 // ---------------------------------------------------------------------------
-// Prints a one-screen summary to stdout once the server is fully up: what
-// binary, on what platform, with which config, listening where, and how to
-// get help. Written with std::printf (NOT through the logger) on purpose:
+// ONE human-facing stdout block carrying the complete startup picture
+// (product identity + effective runtime configuration), written with
+// std::printf-style output through platform::console_write (NOT through the
+// logger) on purpose:
 //
 //   * it must appear even when logging.console.enabled=false, and
 //   * it must not be delayed by the log thread's periodic drain timer
 //     (logging.file.flush_interval_sec, default 3s) -- an operator starting
 //     the binary needs to know it is up *now*.
 //
-// This addresses the "double-click galaxy_server.exe and nothing happens"
-// complaint: previously the only startup evidence was LOG_INFO lines, which
-// are invisible whenever console logging is off.
+// Ordering / atomicity (industry practice, e.g. nginx / PostgreSQL):
+//   * the banner is printed in TWO back-to-back halves with nothing in
+//     between: the identity half runs BEFORE the config is loaded (so the
+//     logo/version still show when config parsing itself fails) and the
+//     config half runs right after a successful load -- both BEFORE the
+//     logger starts and before any worker thread exists. The block is
+//     therefore pinned at the very top of the console and can never be
+//     interleaved with log lines or drift into the middle.
+//   * the single piece of information not knowable at that moment --
+//     "startup finished" -- is a one-line ready marker printed at the very
+//     end (after logger().sync()), mirroring PostgreSQL's "ready to accept
+//     connections". Everything else belongs in the top banner.
+//   * each half is built into a single std::string and written with ONE
+//     platform::console_write() call (which serialises against the log
+//     thread's console sink), so it can never be split by interleaved log
+//     lines and no log colour can bleed onto the banner text.
+//
+// Field selection (game-server ops practice): identity (name/version/
+// platform/build/start time), config file, log destinations, database,
+// loaded logic plugin, thread pool sizes and listener endpoints are what an
+// operator must verify at a glance. Product taglines, duplicated summary
+// headers, fixed framework thread counts ("+ db=1 log=1 console=1") and
+// banner-level warning mirrors are noise -- warnings belong in the log
+// stream (LOG_WARN) where they are timestamped and greppable.
 namespace {
 
 const char* build_type_name() {
@@ -502,8 +524,9 @@ const char* build_type_name() {
 
 // std::localtime (rather than localtime_s / localtime_r) keeps this portable:
 // MinGW only exposes localtime_s under MINGW_HAS_SECURE_API. The banner is
-// printed once from the main thread before any worker thread exists, so the
-// shared static buffer is not a hazard here.
+// printed from the main thread before any worker thread exists (the logo) or
+// with only the log thread running (the ready banner, which uses
+// console_write's mutex), so the shared static buffer is not a hazard here.
 std::string local_time_string() {
     const std::time_t now = std::time(nullptr);
     char buf[32] = {0};
@@ -515,88 +538,137 @@ std::string local_time_string() {
     return std::string(buf);
 }
 
-void print_startup_banner(const ServerState& s,
-                          const std::string& config_path,
-                          std::size_t worker_count) {
-    const auto& cfg = s.config;
-    const std::string bar(60, '=');
-    const std::string sep(60, '-');
+// Startup banner, identity half: product identity + version, printed before
+// the config is even loaded. ASCII only (Windows consoles may run a
+// non-UTF-8 code page). This is the first thing an operator sees; it also
+// documents exactly which binary is running when a support ticket comes in.
+void print_startup_logo() {
+    std::string out;
+    out += "============================================================\n";
+    out += "   ____      _      _           _     __  __  __   __ \n";
+    out += "  / ___|    / \\    | |         / \\    \\ \\/ /  \\ \\ / / \n";
+    out += " | |  _    / _ \\   | |        / _ \\    \\  /    \\ V /  \n";
+    out += " | |_| |  / ___ \\  | |___    / ___ \\   /  \\     | |   \n";
+    out += "  \\____| /_/   \\_\\ |_____|  /_/   \\_\\ /_/\\_\\   |_|   \n";
+    out += "              F  R  A  M  E  W  O  R  K\n";
+    out += "============================================================\n";
+    char line[160];
+    std::snprintf(line, sizeof(line), " GalaxyFramework Server %s\n",
+                  versionString().c_str());
+    out += line;
+    std::snprintf(line, sizeof(line), " %-9s: %s\n", "Platform",
+                  GALAXY_PLATFORM_TRIPLE);
+    out += line;
+    std::snprintf(line, sizeof(line), " %-9s: %s  (%s %s)\n", "Build",
+                  build_type_name(), GALAXY_COMPILER_ID, GALAXY_COMPILER_VERSION);
+    out += line;
+    std::snprintf(line, sizeof(line), " %-9s: %s\n", "Started",
+                  local_time_string().c_str());
+    out += line;
+    core::platform::console_write(out);
+}
 
-    std::printf("\n%s\n", bar.c_str());
-    std::printf(" GalaxyFramework Server %s\n", versionString().c_str());
-    std::printf("%s\n", bar.c_str());
-    std::printf(" Platform   : %s\n", GALAXY_PLATFORM_TRIPLE);
-    std::printf(" Build      : %s  (%s %s)\n", build_type_name(),
-                GALAXY_COMPILER_ID, GALAXY_COMPILER_VERSION);
-    std::printf(" Started    : %s\n", local_time_string().c_str());
-    std::printf(" Config     : %s\n", config_path.c_str());
-    std::printf("%s\n", sep.c_str());
+// Startup banner, config half: the effective run configuration, printed
+// immediately after load_config() succeeds (still before the logger starts),
+// so it butts straight against the identity half above -- visually one
+// block, with no log line possible in between.
+//
+// Field selection (game-server ops practice): only run-varying facts an
+// operator must verify at a glance -- which config is live, where logs and
+// data go, which game logic is loaded, how much capacity is allocated, and
+// how clients connect. Deliberately dropped as noise: product tagline, the
+// duplicated "runtime summary" title/frame, the fixed "(+ db=1 log=1
+// console=1)" framework thread constants, and the worker_threads WARNING
+// mirror (warnings belong in the log stream as LOG_WARN -- timestamped,
+// greppable, and covered by black-box T-04).
+void print_startup_config_summary(const GalaxyConfig& cfg,
+                                  const std::string& config_path) {
+    const std::string bar(60, '=');
+    char line[256];
+    std::string out;
+
+    std::snprintf(line, sizeof(line), " %-9s: %s\n", "Config",
+                  config_path.c_str());
+    out += line;
 
     // Logging: show where the evidence goes, so a silent console is explained.
-    const char* console_state = cfg.logging.console.enabled ? "on" : "off";
-    const char* file_state = cfg.logging.file.enabled ? "on" : "off";
-    std::printf(" Log        : level=%s  console=%s  file=%s (%s)\n",
-                cfg.logging.global_level.c_str(), console_state, file_state,
-                cfg.logging.file.enabled ? cfg.logging.file.path.c_str() : "-");
+    std::snprintf(line, sizeof(line),
+                  " %-9s: level=%s  console=%s  file=%s (%s)\n", "Log",
+                  cfg.logging.global_level.c_str(),
+                  cfg.logging.console.enabled ? "on" : "off",
+                  cfg.logging.file.enabled ? "on" : "off",
+                  cfg.logging.file.enabled ? cfg.logging.file.path.c_str() : "-");
+    out += line;
 
-    // Threads (§3.1): db_io / log_io / console are always 1 and not
-    // configurable; show the configurable pools and the fixed count total.
+    std::snprintf(line, sizeof(line), " %-9s: %s%s\n", "Database",
+                  cfg.database.path.c_str(),
+                  cfg.database.wal_mode ? "  (WAL)" : "");
+    out += line;
+    std::snprintf(line, sizeof(line), " %-9s: type=%s  path=%s\n", "Logic",
+                  cfg.logic.type.c_str(), cfg.logic.path.c_str());
+    out += line;
+
+    // Threads (§3.1): only the operator-tunable pools. The fixed 1-thread
+    // services (db_io / log_io / console) are framework constants and are
+    // deliberately not echoed here.
+    const int worker_threads = cfg.server.worker_threads < 1
+                                   ? 1 : cfg.server.worker_threads;
     const int http_threads = cfg.server.http_enabled
                                  ? cfg.server.http_threads : 0;
-    std::printf(" Threads    : worker=%d compute=%d http=%d "
-                "(+ db=1 log=1 console=1)\n",
-                static_cast<int>(worker_count), cfg.server.compute_threads,
-                http_threads);
-    std::printf(" Database   : %s%s\n", cfg.database.path.c_str(),
-                cfg.database.wal_mode ? "  (WAL)" : "");
-    std::printf(" Logic      : type=%s  path=%s\n", cfg.logic.type.c_str(),
-                cfg.logic.path.c_str());
-    std::printf("%s\n", sep.c_str());
+    std::snprintf(line, sizeof(line),
+                  " %-9s: worker=%d compute=%d http=%d\n", "Threads",
+                  worker_threads, cfg.server.compute_threads, http_threads);
+    out += line;
 
     // Listeners. WS may be compiled out entirely (GALAXY_ENABLE_WS=OFF).
+    // These are CONFIGURED endpoints printed before the listeners bind;
+    // actual bind success is confirmed by the "[net] ... listener started"
+    // log lines and, globally, by the "Server is ready" marker at the very
+    // end (a failed bind aborts with LOG_FATAL before it).
     // 加密状态与 net 层实际判定保持一致：tls_cert 或 tls_key 任一为空串
     // 即为明文（make_tls_context 返回 nullptr）。原先这里硬编码 "(TLS)"，
     // 与实际的 "[net] ... (plain)" 日志矛盾，会误导部署巡检。
     if (cfg.server.tcp.enabled) {
         const bool tcp_tls = !cfg.server.tcp.tls_cert.empty() &&
                              !cfg.server.tcp.tls_key.empty();
-        std::printf(" TCP        : listening on port %d (%s)\n",
-                    cfg.server.tcp.port, tcp_tls ? "TLS" : "plain");
+        std::snprintf(line, sizeof(line),
+                      " %-9s: port %d (%s)\n", "TCP",
+                      cfg.server.tcp.port, tcp_tls ? "TLS" : "plain");
     } else {
-        std::printf(" TCP        : disabled\n");
+        std::snprintf(line, sizeof(line), " %-9s: disabled\n", "TCP");
     }
+    out += line;
 #if defined(GALAXY_ENABLE_WS)
     if (cfg.server.ws.enabled) {
         const bool ws_tls = !cfg.server.ws.tls_cert.empty() &&
                             !cfg.server.ws.tls_key.empty();
-        std::printf(" WebSocket  : listening on port %d (%s)\n",
-                    cfg.server.ws.port, ws_tls ? "wss/TLS" : "ws/plain");
+        std::snprintf(line, sizeof(line),
+                      " %-9s: port %d (%s)\n", "WebSocket",
+                      cfg.server.ws.port, ws_tls ? "wss/TLS" : "ws/plain");
     } else {
-        std::printf(" WebSocket  : disabled\n");
+        std::snprintf(line, sizeof(line), " %-9s: disabled\n", "WebSocket");
     }
 #else
-    std::printf(" WebSocket  : not available (GALAXY_ENABLE_WS=OFF)\n");
+    std::snprintf(line, sizeof(line),
+                  " %-9s: not available (GALAXY_ENABLE_WS=OFF)\n", "WebSocket");
 #endif
-    std::printf("%s\n", sep.c_str());
-
-    // Safety reminder mirrored from the LOG_WARN below: printing it here too
-    // means the operator sees it even with console logging off.
-    if (cfg.server.worker_threads > 1) {
-        std::printf(" WARNING    : worker_threads=%d > 1 has known const-read\n"
-                    "              safety gaps (deferred item 43). Use 1 for\n"
-                    "              production safety.\n",
-                    cfg.server.worker_threads);
-        std::printf("%s\n", sep.c_str());
-    }
-
-    std::printf(" Server is ready. Type 'help' for console commands.\n");
-    std::printf("%s\n\n", bar.c_str());
-    std::fflush(stdout);
+    out += line;
+    out += bar;
+    out += "\n";
+    core::platform::console_write(out);
 }
 
 }  // namespace
 
 void handle_console_command(ServerState& s, const std::string& line) {
+    // Hold the global console lock for the whole command so its (possibly
+    // multi-line) printf reply cannot be interleaved with log lines from the
+    // log thread, and no log colour can bleed into the reply. Trade-off: a
+    // slow admin command (e.g. purge_inactive) delays console/file log
+    // output for its duration; records are never lost (they queue on the
+    // MPSC log queue). See platform::ConsoleBlock.
+    core::platform::ConsoleBlock console_block;
+
     auto tokens = tokenize(line);
     if (tokens.empty()) return;
 
@@ -885,6 +957,13 @@ void schedule_monitor_sample(ServerState& s) {
 int run_server(int argc, char** argv) {
     const std::string config_path = parse_args(argc, argv);
 
+    // ---- Startup banner, identity half (product name + version) ----
+    // Printed before anything else so it is pinned at the very top of the
+    // console: no log line can precede or interleave with it (the logger is
+    // not started yet) and it stays visible even when the config fails to
+    // load. See print_startup_logo().
+    print_startup_logo();
+
     // ---- Load and validate configuration (section 8 / deferred item 32) ----
     GalaxyConfig config;
     try {
@@ -896,6 +975,14 @@ int run_server(int argc, char** argv) {
         return 1;
     }
 
+    // ---- Startup banner, config half (effective run configuration) ----
+    // Printed right after the config is known and still BEFORE the logger
+    // starts, so it butts against the identity half above (visually one
+    // block at the very top) and no log line can interleave. The only
+    // startup fact not knowable here -- "server is ready" -- is a one-line
+    // marker printed after everything is up (see the end of run_server).
+    print_startup_config_summary(config, config_path);
+
     // ---- Start logger (section 3.1: log_io thread) ----
     logger().configure(make_logger_config(config.logging));
     logger().start();
@@ -903,7 +990,8 @@ int run_server(int argc, char** argv) {
     LOG_INFO(kLogTag) << "config loaded from " << config_path;
     LOG_INFO(kLogTag) << "worker_threads=" << config.server.worker_threads
                       << " compute_threads=" << config.server.compute_threads
-                      << " http_threads=" << config.server.http_threads;
+                      << " http_threads=" << (config.server.http_enabled
+                          ? config.server.http_threads : 0);
 
     // Deferred item 43: multi-thread main_io mode has known const-read safety
     // gaps (global state is global-strand-protected, but const reads from
@@ -1048,12 +1136,12 @@ int run_server(int argc, char** argv) {
 
     // ---- Create HttpClient, MessageFactory, GalaxyServiceImpl ----
     // HTTP client is an OPTIONAL capability (section 3.1 / 8:
-    // server.http_enabled, default true). When disabled the HttpClient is not
+    // server.http_enabled, default false). When disabled the HttpClient is not
     // constructed - no HTTP thread pool is spawned (saves http_threads
     // threads), and GalaxyServiceImpl::httpRequest returns synchronously with
-    // error="http_disabled" on the caller's strand. Games that do not need
+    // error="http_disabled" on the caller's strand. Games that need
     // third-party integration (OAuth / payment / push / external APIs) set
-    // this to false. s.http remains nullptr; Dependencies::http is a nullable
+    // this to true. s.http remains nullptr; Dependencies::http is a nullable
     // pointer so nullptr is a valid value.
     if (s.config.server.http_enabled) {
         http::HttpClientConfig http_cfg;
@@ -1494,9 +1582,19 @@ int run_server(int argc, char** argv) {
     LOG_INFO(kLogTag) << "server is running ("
                       << worker_count << " worker thread(s))";
 
-    // Human-facing startup summary (printf, not the logger): visible even
-    // when console logging is disabled.
-    print_startup_banner(s, config_path, worker_count);
+    // Flush the async log queue BEFORE the ready marker: the marker is
+    // printed directly while log lines travel through the log thread, so
+    // without this barrier the marker could appear ABOVE still-queued
+    // startup log lines and look out of order.
+    logger().sync();
+
+    // Human-facing ready marker (printf, not the logger): visible even when
+    // console logging is disabled. One line only -- every other startup fact
+    // already went out in the banner block at the top of the console.
+    // (PostgreSQL convention: "database system is ready to accept
+    // connections".)
+    core::platform::console_write(
+        "\n Server is ready. Type 'help' for console commands.\n\n");
 
     // ---- Block until shutdown is requested ----
     //

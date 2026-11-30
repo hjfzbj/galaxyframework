@@ -84,14 +84,17 @@ void Logger::start() {
     }
 
     // Build sinks here (on the calling thread, before the log thread reads them).
+    // File sink FIRST: if the console sink ever blocks (e.g. a stalled pipe
+    // consumer applying back-pressure), the file sink has already received
+    // every record up to that point.
     sinks_.clear();
-    if (console_enabled_) {
-        if (auto s = make_console_sink(console_color_)) {
+    if (file_cfg_.enabled) {
+        if (auto s = make_file_sink(file_cfg_)) {
             sinks_.push_back(std::move(s));
         }
     }
-    if (file_cfg_.enabled) {
-        if (auto s = make_file_sink(file_cfg_)) {
+    if (console_enabled_) {
+        if (auto s = make_console_sink(console_color_)) {
             sinks_.push_back(std::move(s));
         }
     }
@@ -145,6 +148,28 @@ void Logger::set_global_level(Level l) {
     global_level_.store(l, std::memory_order_relaxed);
 }
 
+void Logger::sync() {
+    // Mirror of fatal_abort()'s wait path, without the abort: post a
+    // drain+flush task to the log thread and wait (bounded) for completion.
+    // When the log thread is not running there is nothing queued.
+    if (!running_.load(std::memory_order_acquire)) {
+        return;
+    }
+    auto prom = std::make_shared<std::promise<void>>();
+    auto fut = prom->get_future();
+    boost::asio::post(io_, [this, prom]() {
+        drain_once();
+        {
+            std::lock_guard<std::mutex> lk(sinks_mutex_);
+            for (auto& s : sinks_) {
+                if (s) s->flush();
+            }
+        }
+        prom->set_value();
+    });
+    fut.wait_for(std::chrono::milliseconds(500));
+}
+
 void Logger::set_console_enabled(bool enabled) {
     // Section 7: when logging is globally disabled (logging.enabled=false),
     // start() deliberately skips creating ANY sink. A runtime `reload` must
@@ -162,13 +187,13 @@ void Logger::set_console_enabled(bool enabled) {
     std::lock_guard<std::mutex> lk(sinks_mutex_);
     console_enabled_ = enabled;
     std::vector<LogSinkPtr> rebuilt;
-    if (console_enabled_) {
-        if (auto s = make_console_sink(console_color_)) {
+    if (file_cfg_.enabled) {
+        if (auto s = make_file_sink(file_cfg_)) {
             rebuilt.push_back(std::move(s));
         }
     }
-    if (file_cfg_.enabled) {
-        if (auto s = make_file_sink(file_cfg_)) {
+    if (console_enabled_) {
+        if (auto s = make_console_sink(console_color_)) {
             rebuilt.push_back(std::move(s));
         }
     }

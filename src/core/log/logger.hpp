@@ -100,6 +100,14 @@ public:
     void set_global_level(Level l);
     void set_console_enabled(bool enabled);
 
+    // Block until every record enqueued so far has been written to all sinks
+    // and flushed. Bounded wait (500 ms) — never hangs a caller even if the
+    // log thread is stuck. Used by the bootstrap before printing the startup
+    // summary banner, so the banner cannot appear ABOVE still-queued log
+    // lines (the banner is printed directly, while log lines travel through
+    // the async queue).
+    void sync();
+
     // Enqueue a record. Safe from any thread; non-blocking. Drops the record
     // (no allocation) if the logger is disabled or the level is filtered.
     void log(Level level, const std::string& module, const std::string& message);

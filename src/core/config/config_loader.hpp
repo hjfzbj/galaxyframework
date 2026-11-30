@@ -40,11 +40,12 @@ struct GALAXY_API ServerConfig {
     // OPTIONAL capability exposed to game logic / plugins via
     // IGalaxyService::httpRequest for outbound HTTP/HTTPS calls to third-party
     // services (OAuth login, payment verification, push notifications, external
-    // APIs). Games that do not need such integration may set this to false to
-    // avoid spawning the dedicated HTTP thread pool (saves http_threads
-    // threads). When false, httpRequest calls return synchronously with
-    // error="http_disabled" on the caller's strand. Defaults to true.
-    bool http_enabled = true;
+    // APIs). Defaults to false: the HTTP thread pool is NOT started unless the
+    // game explicitly opts in -- a plain card-game server should not pay for
+    // threads it never uses. Games that need such integration set this to true
+    // (sized by http_threads). When false, httpRequest calls return
+    // synchronously with error="http_disabled" on the caller's strand.
+    bool http_enabled = false;
     int http_threads = 2;                    // >= 1 (ignored when http_enabled=false)
     int http_max_concurrent = 100;           // >= 1 (ignored when http_enabled=false)
     int http_max_response_size = 16777216;   // >= 1, bytes (default 16 MB)

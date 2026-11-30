@@ -68,18 +68,46 @@ int64_t raise_fd_limit(int64_t desired);
 // no-op where the platform does not expose it.
 void set_process_name(const std::string& name);
 
-// Console colour output (section 9.1). ANSI on POSIX; SetConsoleTextAttribute
-// on Windows. Colour helpers are optional and degrade to no colour when the
-// stream is not a terminal.
+// Console colour output (section 9.1). ANSI on POSIX and on modern Windows
+// terminals (VT processing is enabled on first use, with a
+// SetConsoleTextAttribute fallback for legacy consoles). Colour helpers are
+// optional and degrade to no colour when the stream is not a terminal.
+//
+// Colour policy (industry convention for server consoles): ordinary levels
+// use the terminal's default colour; only WARN/ERROR/FATAL are highlighted.
 enum class ConsoleColour {
-    Reset,
-    Red,
-    Green,
-    Yellow,
-    Grey,
+    Reset,          // terminal default (ordinary output: DEBUG/INFO)
+    Red,            // ERROR
+    Green,          // reserved (not used by the default level mapping)
+    Yellow,         // WARN
+    Grey,           // dim/dark grey (DEBUG de-emphasis)
+    WhiteOnRed,     // FATAL: bold white on red background
 };
 void set_console_colour(ConsoleColour c);
 void reset_console_colour();
+
+// Thread-safe atomic console write: sets the colour, writes `text` to stdout
+// and restores the default colour in ONE critical section, so concurrent
+// writers (log thread, console-command thread, banner) can never interleave
+// mid-line or leak colour onto another writer's text. When stdout is not a
+// TTY the text is written without any colour escape (safe for redirection).
+// Colour is skipped entirely when stdout is not an interactive terminal.
+void console_write(const std::string& text,
+                   ConsoleColour c = ConsoleColour::Reset);
+
+// RAII block lock for multi-statement console output (e.g. the console
+// command handler, which prints with several printf calls). Holding this lock
+// keeps the whole block atomic with respect to console_write() users (the
+// log thread), so a block can never be split by interleaved log lines and no
+// colour can bleed into the block. Recursive: code inside the block may also
+// call console_write().
+class ConsoleBlock {
+public:
+    ConsoleBlock();
+    ~ConsoleBlock();
+    ConsoleBlock(const ConsoleBlock&) = delete;
+    ConsoleBlock& operator=(const ConsoleBlock&) = delete;
+};
 
 // Returns true if stdout is attached to an interactive terminal (used by the
 // log console sink to decide whether to emit colour / whether non-blocking

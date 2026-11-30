@@ -95,7 +95,7 @@ def save_config(cfg):
 # case. Without this, overrides LEAK between cases: e.g. L-03 sets
 # logging.global_level=ERROR, and a later case that only means to test
 # defaults would still run at ERROR -- where the INFO line
-# "worker_threads=1 compute_threads=1 http_threads=2" is filtered out and
+# "worker_threads=1 compute_threads=1 http_threads=0" is filtered out and
 # the test fails for the wrong reason.
 _BASE_CONFIG = None
 _USER_CONFIG = None
@@ -103,6 +103,9 @@ _USER_CONFIG = None
 
 # Bounds copied from config_loader.cpp -- used only to sanity-check the
 # pre-existing server.json before adopting it as the per-case baseline.
+# NOTE: server.http_* numeric bounds are enforced ONLY when
+# server.http_enabled=true (default is false since 2026-11-30); when the
+# HTTP client is disabled those keys are ignored and 0 is legal.
 _BASE_BOUNDS = {
     "server.worker_threads": (1, None),
     "server.compute_threads": (1, None),
@@ -132,7 +135,17 @@ _BASE_BOUNDS = {
 def _out_of_range(cfg):
     """Return [(dotted_path, value)] for out-of-range fields (may be [])."""
     bad = []
+    # server.http_* bounds apply only while the HTTP client is enabled
+    # (config_loader.cpp: when http_enabled=false those keys are ignored
+    # and may legally be omitted or 0).
+    http_on = True
+    try:
+        http_on = bool(cfg.get("server", {}).get("http_enabled", False))
+    except AttributeError:
+        http_on = False
     for dotted, (lo, hi) in _BASE_BOUNDS.items():
+        if not http_on and dotted.startswith("server.http_"):
+            continue
         d = cfg
         ok = True
         for p in dotted.split("."):
@@ -683,11 +696,15 @@ def test_c01_defaults():
     """C-01: 默认配置生效。
 
     The "worker_threads=... compute_threads=... http_threads=..." line is
-    emitted at INFO (server_bootstrap.cpp:897). So it is NOT enough to rely
+    emitted at INFO (server_bootstrap.cpp). So it is NOT enough to rely
     on whatever logging.global_level the operator's server.json carries: at
     WARN or above that line is filtered out and this case fails for the
     wrong reason (the earlier failure showed a log tail of only [WARN]
     lines). Force INFO and enable logging explicitly.
+
+    http_threads=0: server.http_enabled defaults to FALSE (2026-11-30), so
+    the HTTP thread pool is not started and the effective thread count is 0
+    (the log line reports effective pool sizes, matching the banner).
     """
     print("\n--- C-01: 默认配置生效 ---")
     write_config({"logging.enabled": True,
@@ -711,9 +728,9 @@ def test_c01_defaults():
                    % " | ".join(tail[-3:])[:300])
             return
         got = tuple(int(x) for x in m.groups())
-        ok = got == (1, 1, 2)
+        ok = got == (1, 1, 0)
         record("C-01", ok,
-               "worker/compute/http=%s（期望 1/1/2）" % (got,))
+               "worker/compute/http=%s（期望 1/1/0，http 默认禁用）" % (got,))
     finally:
         stop_server(proc)
 
@@ -721,16 +738,23 @@ def test_c01_defaults():
 def test_c02_out_of_range():
     """C-02: 数值越界 -> 终止启动（禁止静默降级）。"""
     print("\n--- C-02: 越界值终止启动 ---")
+    # (field, bad_value, rule, extra_overrides) -- http_max_response_size is
+    # only bounds-checked while the HTTP client is enabled (http_enabled
+    # defaults to false and disables validation of server.http_*), so that
+    # case must flip http_enabled on for the check to apply.
     cases = [
-        ("server.worker_threads", 0, ">= 1"),
-        ("server.http_max_response_size", 0, ">= 1"),
-        ("security.bcrypt_cost", 3, "4..31"),
-        ("server.tcp.port", 70000, "1..65535"),
+        ("server.worker_threads", 0, ">= 1", {}),
+        ("server.http_max_response_size", 0, ">= 1",
+         {"server.http_enabled": True}),
+        ("security.bcrypt_cost", 3, "4..31", {}),
+        ("server.tcp.port", 70000, "1..65535", {}),
     ]
     all_ok = True
     details = []
-    for field, bad_value, rule in cases:
-        write_config({field: bad_value})
+    for field, bad_value, rule, extra in cases:
+        overrides = dict(extra)
+        overrides[field] = bad_value
+        write_config(overrides)
         remove_log()
         proc, code = start_server(expect_fail=True)
         if proc is not None:
