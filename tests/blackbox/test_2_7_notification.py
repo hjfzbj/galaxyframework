@@ -427,9 +427,16 @@ def rpc_mark_read(sock, pid, notification_ids):
 
 
 def rpc_delete_notifications(sock, pid, before_time):
-    """Delete notifications before a timestamp via test_plugin RPC."""
+    """Delete notifications with id < before_time (exclusive id cursor)."""
     payload = f"{pid} {before_time}"
     resp = do_rpc(sock, "test/delete_notifications", payload.encode("ascii"))
+    return resp.decode("ascii", errors="replace") if resp else ""
+
+
+def rpc_send_notification_via_timer(sock, pid, code, content):
+    """Send a notification from the onTimer hook (system context)."""
+    payload = f"{pid} {code}|{content}"
+    resp = do_rpc(sock, "test/notify_via_timer", payload.encode("ascii"))
     return resp.decode("ascii", errors="replace") if resp else ""
 
 
@@ -640,9 +647,10 @@ def record(test_id, status, detail):
 def test_n01_online_push():
     """N-01: online push (realtime notification).
 
-    A is online, send sendNotification(A, 1001, "{}", false).
-    A should immediately receive a 0x0086 push frame with code=1001,
-    content="{}", sender_id=-1, persistent=false.
+    A is online, send sendNotification(A, 1001, "{}", false) from A's own
+    RPC context. A should immediately receive a 0x0086 push frame with
+    code=1001, content="{}", sender_id=A's player id (problem 18: player
+    context records the caller as sender), persistent=false.
     """
     print("\n--- N-01: online push ---")
     try:
@@ -671,7 +679,7 @@ def test_n01_online_push():
             if sender_id >= 0x80000000:
                 sender_id -= 0x100000000
             persistent = proto_get_int(p, 5)
-            ok = (code == 1001 and content == "{}" and sender_id == -1
+            ok = (code == 1001 and content == "{}" and sender_id == pid
                   and persistent == 0)
             detail = (f"pushes={len(pushes)} code={code} content={content!r} "
                       f"sender_id={sender_id} persistent={persistent}")
@@ -892,10 +900,10 @@ def test_n06_batch_send():
 
 
 def test_n07_delete_notifications():
-    """N-07: delete notifications before a timestamp.
+    """N-07: delete notifications by exclusive id cursor.
 
-    Send 2 notifications, record their created_at, send 1 more,
-    delete before a timestamp, verify only the latest remains.
+    Send 3 notifications, delete with before_time = id of the 3rd, verify only
+    the 3rd remains; then delete with before_time=0 -> all remaining removed.
     """
     print("\n--- N-07: delete notifications ---")
     try:
@@ -906,27 +914,40 @@ def test_n07_delete_notifications():
         rpc_send_notification(sock, pid, 4001, "{}", persistent=True)
         rpc_send_notification(sock, pid, 4002, "{}", persistent=True)
         time.sleep(0.5)
-        # Query DB to get created_at of the 2 notifications.
         notifs_before = query_notifications(pid)
         if len(notifs_before) < 2:
             record("N-07", "FAIL", f"not enough notifs: {len(notifs_before)}")
             safe_close(sock)
             return
-        max_old_created = max(n["created_at"] for n in notifs_before)
-        # Wait 1 second so the 3rd notification has a later created_at.
-        time.sleep(1.0)
+        # Send the 3rd notification.
         rpc_send_notification(sock, pid, 4003, "{}", persistent=True)
         time.sleep(0.5)
-        # Delete notifications before max_old_created + 1 (deletes the first 2).
-        resp = rpc_delete_notifications(sock, pid, max_old_created + 1)
+        all_notifs = query_notifications(pid)
+        third = [n for n in all_notifs if n["code"] == 4003]
+        if not third:
+            record("N-07", "FAIL", f"3rd notif not persisted: {all_notifs}")
+            safe_close(sock)
+            return
+        third_id = third[0]["id"]
+        # Delete notifications with id < third_id (exclusive) -> removes the
+        # first 2, keeps the 3rd.
+        resp = rpc_delete_notifications(sock, pid, third_id)
         time.sleep(0.5)
-        # Verify: only the 3rd notification remains.
         notifs_after = query_notifications(pid)
         remaining_codes = [n["code"] for n in notifs_after]
-        ok = (resp == "ok" and 4003 in remaining_codes and
-              4001 not in remaining_codes and 4002 not in remaining_codes)
-        detail = (f"resp={resp!r} before={len(notifs_before)} "
-                  f"after={len(notifs_after)} codes={remaining_codes}")
+        first_ok = (resp == "ok" and remaining_codes == [4003])
+        # before_time <= 0 deletes all of the player's notifications.
+        rpc_send_notification(sock, pid, 4004, "{}", persistent=True)
+        time.sleep(0.5)
+        resp2 = rpc_delete_notifications(sock, pid, 0)
+        time.sleep(0.5)
+        notifs_final = query_notifications(pid)
+        second_ok = (resp2 == "ok" and len(notifs_final) == 0)
+        ok = first_ok and second_ok
+        detail = (f"resp={resp!r} third_id={third_id} "
+                  f"before={len(notifs_before)} after={len(notifs_after)} "
+                  f"codes={remaining_codes} delete_all_resp={resp2!r} "
+                  f"final={len(notifs_final)}")
         record("N-07", "PASS" if ok else "FAIL", detail)
         safe_close(sock)
     except Exception as e:
@@ -951,7 +972,13 @@ def test_n09_content_limit():
                                       persistent=True)
         time.sleep(0.5)
         count_after_oversized = count_notifications(pid)
+        # The file sink flushes periodically (flush_interval_sec=1), so poll
+        # the log briefly instead of assuming the WARN is already on disk.
+        deadline = time.time() + 4.0
         warn_logs = grep_log(r"content too large")
+        while not warn_logs and time.time() < deadline:
+            time.sleep(0.25)
+            warn_logs = grep_log(r"content too large")
         # Send 4096-byte content (should succeed).
         content_exact = "x" * NOTIF_CONTENT_MAX
         resp2 = rpc_send_notification(sock, pid, 5002, content_exact,
@@ -973,22 +1000,34 @@ def test_n09_content_limit():
 
 
 def test_n10_system_sender():
-    """N-10: senderId=-1 system send.
+    """N-10: senderId semantics (problem 18).
 
-    Send a notification, verify sender_id=-1 in DB.
+    * Player-context RPC sendNotification -> sender_id = caller player id.
+    * System-context send (onTimer hook) -> sender_id = -1 (system).
     """
-    print("\n--- N-10: system sender ---")
+    print("\n--- N-10: sender id (player vs system) ---")
     try:
         email = unique_email("sys")
         sock, login = register_and_login(email, "Abc12345")
         pid = get_player_id(login)
-        rpc_send_notification(sock, pid, 6001, '{"sys":true}', persistent=True)
-        time.sleep(0.5)
+        # Player context: RPC invoked by this player.
+        rpc_send_notification(sock, pid, 6001, '{"ctx":"player"}',
+                              persistent=True)
+        # System context: notification sent from the onTimer hook.
+        resp_timer = rpc_send_notification_via_timer(
+            sock, pid, 6002, '{"ctx":"system"}')
+        time.sleep(1.0)
         notifs = query_notifications(pid)
-        sys_notifs = [n for n in notifs if n["code"] == 6001]
-        ok = (len(sys_notifs) >= 1 and sys_notifs[0]["sender_id"] == -1)
-        detail = (f"count={len(sys_notifs)} "
-                  f"sender_id={sys_notifs[0]['sender_id'] if sys_notifs else 'N/A'}")
+        by_code = {n["code"]: n for n in notifs}
+        n1 = by_code.get(6001)
+        n2 = by_code.get(6002)
+        ok = (n1 is not None and n1["sender_id"] == pid and
+              resp_timer == "ok" and
+              n2 is not None and n2["sender_id"] == -1)
+        detail = (f"player_sender={n1['sender_id'] if n1 else 'N/A'} "
+                  f"(expected {pid}) timer_resp={resp_timer!r} "
+                  f"system_sender={n2['sender_id'] if n2 else 'N/A'} "
+                  f"(expected -1)")
         record("N-10", "PASS" if ok else "FAIL", detail)
         safe_close(sock)
     except Exception as e:
@@ -1002,16 +1041,20 @@ def test_n10_system_sender():
 def test_n08_retention_cleanup():
     """N-08: notification retention cleanup.
 
-    With max_retention_days=0 and cleanup_interval_sec=2, all notifications
-    should be cleaned up after the first cleanup cycle.
+    With max_retention_days=0 and a 12s cleanup interval, the first sent
+    notification exists before the first cleanup tick and is removed once that
+    tick runs. The interval is deliberately long enough that the register +
+    send + pre-check (~2s) cannot race the cleanup tick; the post-cleanup
+    check polls instead of assuming a fixed sleep.
     """
     print("\n--- N-08: retention cleanup ---")
     proc = None
     try:
-        # Start server with aggressive cleanup config.
+        # Start server with aggressive retention but a first-tick gap that
+        # cannot overlap the pre-cleanup existence check.
         write_config(overrides={
             "notification.max_retention_days": 0,
-            "notification.cleanup_interval_sec": 2,
+            "notification.cleanup_interval_sec": 12,
         })
         truncate_log()
         proc, rc = start_server()
@@ -1024,17 +1067,19 @@ def test_n08_retention_cleanup():
         # Send a persistent notification.
         rpc_send_notification(sock, pid, 7001, "{}", persistent=True)
         time.sleep(0.5)
-        # Verify notification exists before cleanup.
+        # Verify notification exists before cleanup (first tick is at ~12s).
         count_before = count_notifications(pid)
         if count_before < 1:
             record("N-08", "FAIL", f"notification not persisted: count={count_before}")
             safe_close(sock)
             stop_server(proc)
             return
-        # Wait for cleanup cycle (2s interval + margin).
-        time.sleep(4.0)
-        # Verify notification was cleaned up.
-        count_after = count_notifications(pid)
+        # Poll until the cleanup tick removes it (12s interval + margin).
+        deadline = time.time() + 25.0
+        count_after = count_before
+        while count_after > 0 and time.time() < deadline:
+            time.sleep(0.5)
+            count_after = count_notifications(pid)
         ok = (count_before >= 1 and count_after == 0)
         detail = f"before={count_before} after={count_after}"
         record("N-08", "PASS" if ok else "FAIL", detail)

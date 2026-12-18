@@ -189,6 +189,11 @@ public:
     // Snapshot the ordered list of seated player ids (by join order).
     std::vector<int> seated_player_ids() const;
 
+    // Seated player ids without the join_order sort (problem 11: broadcast
+    // enumeration does not need seating order). Same access pattern as
+    // seated_player_ids() (const read on the global-strand default).
+    std::vector<int> player_ids_unsorted() const;
+
     // True when every seated player is ready. An empty room is not "all ready".
     bool all_ready() const;
 

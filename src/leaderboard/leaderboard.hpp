@@ -89,10 +89,13 @@ public:
                      std::vector<uint8_t> metadata = {});
 
     // Increment the player's score by delta (section 2.3: "incr" operator,
-    // supports negative for decr). Applies the same "best" policy after
-    // computing the new score. Saturates on int64_t overflow (logs WARNING).
-    // For a player not yet on the board, delta becomes the initial score
-    // (section 2.3: incrementScore auto-creates entries).
+    // supports negative for decr). Saturates on int64_t overflow (logs
+    // WARNING). The computed result is written directly when the player is
+    // already on the board (problem 17: NOT gated by the "best" policy, so a
+    // decrement/negative delta is not silently discarded; existing metadata is
+    // preserved when metadata is empty). For a player not yet on the board,
+    // delta becomes the initial score and the normal capacity/best entry check
+    // of updateScore applies.
     void incrementScore(int32_t player_id, int64_t delta,
                         std::vector<uint8_t> metadata = {});
 

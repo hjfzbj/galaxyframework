@@ -1215,9 +1215,9 @@ struct GalaxyAPI {
     void (GALAXY_CDECL *markNotificationsRead)(int32_t playerId,
                                    const int64_t* notificationIds,
                                    int32_t notificationCount);
-    /** @brief Delete a player's notifications before a timestamp.
+    /** @brief Delete a player's notifications with id < beforeTime.
      *  @param playerId Player id.
-     *  @param beforeTime Cutoff timestamp (ms since epoch). */
+     *  @param beforeTime Exclusive notification-id cursor (0/negative deletes all). */
     void (GALAXY_CDECL *deleteNotifications)(int32_t playerId, int64_t beforeTime);
 
     /// @name Chat channels
@@ -1234,7 +1234,7 @@ struct GalaxyAPI {
     /**
      * @brief Get chat channel message history.
      *  @param channelId Channel identifier.
-     *  @param beforeTime Cutoff timestamp (messages before this).
+     *  @param beforeTime Exclusive message-id cursor (messages with id < this; 0/negative = most recent).
      *  @param count Maximum number of messages.
      *  @return GalaxyBuffer of GalaxyChatMessage (struct-array layout).
      */

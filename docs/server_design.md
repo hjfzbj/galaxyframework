@@ -353,11 +353,11 @@ CREATE TABLE players (
 
 - **踢人**：仅房主可在准备阶段踢人。**房主不能踢自己**——退出房间必须走 `leave_room` 路径，以保证 `onPlayerKicked` 语义始终有意义（自踢返回专用错误码 `2016 CannotKickSelf`）。**踢人前调用 `onBeforePlayerLeaveRoom` 钩子**（`kicked=true` 语义），业务层可拦截踢人（如保留观察者权限）。拦截则踢人失败；放行则继续执行踢人流程，**踢人成功后调用 `onPlayerLeaveRoom(kicked=true)` → `onPlayerKicked` 钩子**通知游戏逻辑。游戏逻辑如需检测同 IP 玩家，可在 `onBeforePlayerEnterRoom` 或 `onPlayerEnterRoom` 钩子中调用 `getPlayerIp` API 获取玩家 IP 并自行判断。
 
-  - **⚠️【调用者身份契约】`kickPlayerFromRoom(roomId, playerId, reason)` 的踢人者不是入参，而是取自调用上下文**：SDK 层实现为 `int kicker = currentCallerPlayerId(); (void)roomId; int rc = room_engine.kick(kicker, playerId, reason);`。即：
-    - **`roomId` 形参被丢弃**，房间由**被踢者**的 `player_to_room_` 映射反查——房间号传错不会报错，只会踢错人/踢不到；
-    - **踢人者 = `currentCallerPlayerId()`**，它只在**全局 strand 的消息派发路径**（`dispatch_business_message` 中的 RPC / 框架业务消息 / 游戏逻辑消息分支）被 `setCurrentContext()` 更新；
-    - 在**房间 strand**（`onTimer` 定时器回调、`onRoomCreated`、`onPlayerEnterRoom`、`onBeforeGameStart` 等全部房间钩子）上 `setCurrentContext()` **从不调用**，`currentCallerPlayerId()` 读到的是全局 strand 上一次派发残留的 `playerId`（任意玩家，甚至 0）。
-    - **推论**：该 API **只有在"房主本人消息 handler（全局 strand）"内调用才可靠**；在定时器回调或任何房间钩子内调用，几乎必然因 `kicker ≠ 房主` 而返回 `2007 NotOwner`，且该 API 返回 `void`、失败仅打 WARNING 日志（no-op），**调用方不可见**——表现为"静默失效"。需要"服务端主动清座"的场景应改用 `dismissRoom`（无 owner 校验）或由业务层引导玩家走 `leave_room` 路径。
+  - **⚠️【调用者身份契约】`kickPlayerFromRoom(roomId, playerId, reason)` 的踢人者不是入参，而是取自调用上下文**：SDK 层实现为 `int kicker = currentCallerPlayerId(); int actual = room_engine.get_player_room_id(playerId); if (roomId != actual) { WARNING; return; } int rc = room_engine.kick(kicker, playerId, reason);`。即：
+    - **`roomId` 必须等于被踢者当前所在房间**：框架校验入参 `roomId` 与被踢者 `getPlayerRoomId(playerId)`；不一致时记 WARNING 并拒绝（no-op），不再静默忽略 `roomId` 或踢错房间；
+    - **踢人者 = `currentCallerPlayerId()`**，其身份来自 `core/caller_context.hpp` 的 thread_local `CallerStrandInfo.player_id`，由 `dispatch_business_message` 入口的 RAII `CallerStrandScope` 按当前 session 设置，并在该次派发返回时恢复（不跨消息残留）；`setCurrentContext()` 只维护 `current_context_` 与 strand 亲和字段，不写身份；
+    - 在**房间 strand**（`onTimer` 定时器回调、`onRoomCreated`、`onPlayerEnterRoom`、`onBeforeGameStart` 等全部房间钩子）、全局定时器/cron/控制台/关停序列中，身份为系统上下文 `playerId == 0`（不会读到其他玩家的残留身份）；此类调用会因 `kicker != 房主` 返回 `2007 NotOwner`，且该 API 返回 `void`、失败仅打 WARNING 日志（no-op），**调用方不可见**——表现为"静默失效"。需要"服务端主动清座"的场景应改用 `dismissRoom`（无 owner 校验）或由业务层引导玩家走 `leave_room` 路径。
+    - **推论**：该 API **只有在"房主本人消息 handler（全局 strand，含 RPC / 框架业务消息 / 游戏逻辑消息派发）"内调用才可靠**。
   - **`RoomEngine::kick` 校验顺序与错误码**（源码 `room_engine.cpp::kick`）：调用者在房间（否则 `2006`）→ 必须是房主（`2007`）→ 不能踢自己（`2016`）→ 房间处于 `PREPARING`（`2008`）→ 目标有座位（`2006`）；post 到房间 strand 后**二次复核**房主身份与座位。因 `PREPARING` 是硬性前置条件，**`PLAYING` 阶段无法用本 API 移除任何座位**。
   - **`dismissRoom(roomId, reason)` 无 owner 校验**，仅校验房间存在，可作为"服务端强制解散"的兜底路径。
   - **`disconnectPlayer(playerId)` 不能替代踢人**：它只做 `Session::close(kKicked)` 关闭该玩家全部会话，**不移除房间座位**（座位移除仍依赖 `prepare_disconnect_grace_sec` 宽限），**也不触发房主转移**（转移只在 `remove_player` 时发生）。
@@ -420,7 +420,7 @@ CREATE TABLE players (
 - **动态创建**：排行榜无需预配置，通过 `createLeaderboard` API 在运行时动态创建，幂等调用（同名已存在则返回已有榜单）。
 - **排序方向**：创建时指定 `sortOrder`（`asc` 升序 / `desc` 降序，默认 `desc`），一旦创建不可变更。升序适用于时间竞速类榜单，降序适用于积分累积类榜单。
 - **重置调度**：创建时可指定 `resetSchedule`（Cron 表达式），用于周期性自动重置排行榜（如 `0 0 * * 1` 表示每周一凌晨重置）。重置时清空所有分数记录并将排行榜状态重置为初始状态，框架调用 `onLeaderboardReset` 钩子通知游戏逻辑（用于发放赛季奖励等）。不指定则不自动重置。
-- **分数操作符**：`updateScore`（set 操作）、`incrementScore`（incr 操作，支持负值即 decr）。排行榜引擎内部以 `best` 策略处理：若为新分数，直接写入；若为已有分数，仅在 incr/update 后分数优于（即升序时更小、降序时更大）原分数时替换。
+- **分数操作符**：`updateScore`（set 操作）、`incrementScore`（incr 操作，支持负值即 decr）。仅 `updateScore` 应用 `best` 策略（若为已有分数，仅在新分数优于原分数——升序时更小、降序时更大——时替换）；`incrementScore` 按 delta 计算结果直接写入：玩家已在榜时不受 `best` 限制（负 delta 扣分同样生效，未传 `metadata` 时保留原元数据），不在榜时以 delta 为初始分数按新玩家容量/入榜规则处理。
 - **记录元数据**：每条排行榜记录可附带 `metadata` 字段（二进制块，最大 256 字节），更新分数时同步更新，用于存储额外展示信息（如角色名、头像等）。
 - **同分排序与排名规则**：**顺序排名**（ordinal ranking），同分按 `playerId` 升序依次占据不同连续名次（如第 1、2、3 名，无并列）。
 - **榜单容量与淘汰**：达 `maxSize` 上限时，新玩家分数高于末尾则替换并淘汰原最后一名；`maxSize=0` 不设上限。**`incrementScore` 对榜单中不存在的玩家自动创建条目**（以 delta 作为初始分数），与 `updateScore` 行为一致，自动触发入榜与末尾淘汰逻辑。
@@ -471,6 +471,7 @@ CREATE TABLE chat_messages (
     timestamp INTEGER NOT NULL
 );
 CREATE INDEX idx_chat_channel_time ON chat_messages(channel_id, timestamp);
+CREATE INDEX idx_chat_channel_id ON chat_messages(channel_id, id);
 CREATE INDEX idx_chat_sender ON chat_messages(sender_id);
 ```
 - **数据清理**：框架按 `chat.message_retention_days`（默认 7 天）定期清理超期消息，清理任务投递至 `db_io` 线程执行。
@@ -559,15 +560,15 @@ CREATE INDEX idx_chat_sender ON chat_messages(sender_id);
 - **通知类型**：
   - **持久化通知**：存储到数据库，玩家在线时实时推送，离线时缓存，上线后通过 `getNotifications` API 拉取。适用于系统公告、奖励发放、锦标赛结果等。
   - **实时通知**：仅推送给在线玩家，不持久化存储。适用于实时提示、临时状态更新等。
-- **通知结构**：每条通知包含 `code`（通知代码，用于分类和客户端路由，0 为系统保留，1-999 为框架预留，1000+ 为游戏逻辑自定义）、`content`（JSON 字符串，最大 4096 字节）、`senderId`（发送者 ID，`-1` 表示系统发送）、`createdAt`（创建时间戳）。
+- **通知结构**：每条通知包含 `code`（通知代码，用于分类和客户端路由，0 为系统保留，1-999 为框架预留，1000+ 为游戏逻辑自定义）、`content`（JSON 字符串，最大 4096 字节）、`senderId`（发送者 ID，`-1` 表示系统发送；在玩家上下文中调用时取调用者 playerId，见下）、`createdAt`（创建时间戳；同一批次的所有通知共享同一 `createdAt`）。
 - **发送通知**：
-  - `sendNotification(playerId, code, content, persistent)`：向单个玩家发送通知。
-  - `sendNotificationBatch(playerIds, code, content, persistent)`：向多个玩家批量发送通知。
+  - `sendNotification(playerId, code, content, persistent)`：向单个玩家发送通知。`senderId` 取调用者上下文（由 business 消息派发入口的 RAII 调用者作用域给出）：玩家在业务 handler/RPC 中调用即记为调用者 playerId；系统上下文（cron、定时器、房间 strand 钩子、控制台/关停等）无调用者，记为 `-1`。
+  - `sendNotificationBatch(playerIds, code, content, persistent)`：向多个玩家批量发送通知。批内 `senderId` 一致、共享同一 `createdAt`；整批只构造一次 `NotificationPush` 帧（序列化 + 压缩一次）并把共享缓冲投递给所有在线接收者。持久化记录按固定大小（100 条）分批，每批作为独立 `NotificationWrite` 任务投递并复用同一预编译 INSERT 语句。
   - 持久化通知写入 `db_io` 线程，实时通知直接通过主线程推送。
-  - **db_io 队列满时的降级策略**：持久化通知写入任务投递至 `db_io` 时，若队列已满（达到 `database.max_queue_size` 上限），通知写入任务被丢弃并记录 ERROR 日志（含目标玩家 ID、通知 code）。**实时推送不受影响**——在线玩家仍能收到通知的实时推送，仅离线玩家的持久化缓存丢失。此降级策略保证通知写入不会阻塞全局 strand，也不会挤占玩家数据持久化的任务槽。业务层如需确保通知不丢失，可通过 `sendNotificationBatch` 分批发送并控制发送频率。
+  - **db_io 队列满时的降级策略**：持久化通知写入任务投递至 `db_io` 时，若队列已满（达到 `database.max_queue_size` 上限），通知写入任务被丢弃并记录 ERROR 日志（单条发送含目标玩家 ID 与通知 code；批量发送按批记录该批玩家列表与通知 code）。**实时推送不受影响**——在线玩家仍能收到通知的实时推送，仅离线玩家的持久化缓存丢失。此降级策略保证通知写入不会阻塞全局 strand，也不会挤占玩家数据持久化的任务槽。业务层如需确保通知不丢失，可通过 `sendNotificationBatch` 分批发送并控制发送频率。
 - **通知拉取**：`getNotifications(playerId, cursor, limit)`：基于游标的分页查询，`cursor` 为上一页最后一条通知的 ID（首次查询传 `0`），返回 `limit` 条通知。下一页游标为返回列表中最后一条通知的 ID；若返回条数小于 `limit`，表示已到末尾。客户端登录后调用此 API 拉取离线期间的通知。
 - **通知标记已读**：`markNotificationsRead(playerId, notificationIds)`：标记指定通知为已读。框架不自动删除已读通知，由游戏逻辑通过 `deleteNotifications` API 清理。
-- **通知删除**：`deleteNotifications(playerId, beforeTime)`：删除指定时间之前的通知，用于定期清理旧通知。
+- **通知删除**：`deleteNotifications(playerId, beforeTime)`：按 id 游标删除——删除 `id < beforeTime` 的通知（`beforeTime` 为 exclusive 的通知 `id` 上界，传 `0` 或负值表示删除该玩家全部通知），用于定期清理旧通知。注意 `beforeTime` 并非时间戳；`cleanup_expired_notifications` 的保留期清理仍按 `created_at` 判定。
 - **框架不负责**：通知的触发逻辑（何时发送什么通知）、通知的客户端 UI 展示、推送通知（APNs/FCM）。推送通知需由游戏逻辑自行对接第三方推送服务。
 
 **数据库表结构**：
@@ -582,6 +583,7 @@ CREATE TABLE notifications (
     read INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_notifications_player ON notifications(player_id, read, created_at);
+CREATE INDEX idx_notifications_player_id ON notifications(player_id, id);
 ```
 - **数据清理**：框架按 `notification.max_retention_days`（默认 30 天）清理超期通知；**清理周期由 `notification.cleanup_interval_sec` 控制，默认 86400 秒（每日一次）**。清理任务投递至 `db_io` 线程执行。
 
@@ -883,8 +885,8 @@ gaps (deferred item 43). Use worker_threads=1 for production safety.
   - `3 = PUBLIC_WRITE`：任何玩家可读写（谨慎使用）。
 
 - **API 列表**：
-  - `writeStorageObject(collection, key, value, permission, expectedVersion = -1)`：写入或覆盖对象，**ownerId 自动设为调用者 `currentCallerPlayerId()`**。`expectedVersion` 为 `-1` 时跳过版本校验直接覆盖；`≥0` 时校验版本号，不匹配返回 `false`（错误码 `5002`），写入成功返回 `true`。
-    - **⚠️【调用者上下文约束】**（与 §2.2 `kickPlayerFromRoom` 同源）：owner 取自 `currentCallerPlayerId()`，而它**只在全局 strand 的消息派发路径**被更新；且**当 `playerId == 0` 时框架直接拒绝写入并打 WARNING 日志**（"no caller context (playerId=0); rejected"）。因此该 API **只能在"玩家本人消息 handler（全局 strand）"内调用**；在定时器回调、房间钩子、cron、关停序列中调用会写失败或写到残留的错误 owner 名下。需要"以指定 owner 写入"的场景，业务层应改用自有持久化（插件数据文件 / 玩家 `extra_data`）。
+  - `writeStorageObject(collection, key, value, permission, expectedVersion = -1)`：写入或覆盖对象。新建对象时 **ownerId 自动设为调用者 `currentCallerPlayerId()`**；更新既有对象时分两步定位目标：先查调用者自己名下的 `(collection, caller, key)`，未命中再查同一 `(collection, key)` 下 `permission = 3`（PUBLIC_WRITE）的他人对象——恰好唯一时原地更新该对象并保持其 ownerId 不变，且非所有者更新时强制保持 `permission = 3`（忽略入参，防止单方面收窄共享对象权限）；命中 0 条则新建调用者自己的对象；命中多于一条视为歧义，记 WARNING 并返回 `false`。`expectedVersion` 为 `-1` 时跳过版本校验直接覆盖；`≥0` 时校验目标对象当前版本号，不匹配返回 `false`（错误码 `5002`），写入成功返回 `true`。
+    - **⚠️【调用者上下文约束】**（与 §2.2 `kickPlayerFromRoom` 同源）：owner 取自 `currentCallerPlayerId()`，其身份由 `dispatch_business_message` 入口的 RAII `CallerStrandScope` 在本次派发期间设置、返回即恢复为 0（不跨消息残留）；且**当 `playerId == 0` 时框架直接拒绝写入并打 WARNING 日志**（"no caller context (playerId=0); rejected"）。因此该 API **只能在"玩家本人消息 handler（全局 strand）"内调用**；在定时器回调、房间钩子、cron、关停序列等系统上下文（`playerId == 0`）中调用会被拒绝并记 WARNING，不会写到残留的其他 owner 名下。需要"以指定 owner 写入"的场景，业务层应改用自有持久化（插件数据文件 / 玩家 `extra_data`）。
   - `readStorageObject(collection, ownerId, key)`：读取指定对象，框架校验权限（PUBLIC_READ 及以上或所有者）。返回 `bool`：`true` 表示成功（`outValue` 有效），`false` 表示对象不存在或权限不足。**无调用者上下文限制**（靠显式 `ownerId` 定位），可在任意全局 strand 上下文调用。
   - `readStorageObjects(collection, ownerId, keys)`：批量读取同一所有者的多个对象。
   - `listStorageObjects(collection, ownerId, limit, cursor)`：分页列出指定所有者在集合中的对象。**`limit` 强制上限为 100**，超出则截断为 100 并记录 WARNING 日志。`cursor` 为上一页最后一条对象的 `id`（首次传 `0`）；返回条数小于 `limit` 表示已到末尾。
@@ -1348,8 +1350,8 @@ struct RuntimeContext {
   | `after` | `onAfterMessage` |
 
   **⚠️ 两处历史错误已更正**：① 是 `tournament`，**不是** 早前文档写的 `tournament_end`；② **不存在 `run_once`** 取值——该词仅出现在 `IGameLogicHost.h` 的一句注释里，源码从未赋值（A1）。
-- **API 参数约定**：部分 API 省略 `playerId` 参数（如 `joinChannel`、`leaveChannel`、`sendChannelMessage`、`joinTournament`、`writeStorageObject`、`deleteStorageObject`），隐式使用 `RuntimeContext.playerId` 作为操作主体。这些 API 仅在玩家请求上下文中可用，在定时器/Cron 等无玩家上下文中调用将返回错误。需操作其他玩家或无上下文调用的 API（如 `submitTournamentScore`、`readStorageObject`、`updateWallet`）则显式接收 `playerId`/`ownerId` 参数。
-- **调用方 strand 桥接**：部分 `IGalaxyService` API（如 `httpRequest`、`startTimer`）不接收 `RuntimeContext` 参数，但需要确定调用方所在 strand 以履行 strand 亲和性契约（如 `httpRequest` 的"回调投递回调用方 strand"，§6.1 L785）。框架通过 thread_local 调用方 strand 桥接（`src/core/caller_context.hpp`）实现：`GalaxyServiceImpl::setCurrentContext` 在全局 strand 钩子入口设置 `on_room_strand=false`；`RoomEngine::dispatch_on_*` 在房间 strand 钩子入口通过 `CallerStrandScope` RAII 设置 `on_room_strand=true` 与 `room_id`。由于 Boost.Asio strand 单线程串行执行（§3.1），thread_local 在 strand 内安全。`httpRequest` 读取该信息将回调投递到调用方 strand（房间 strand 优先，房间已解散则回退全局 strand 以避免响应丢失）。
+- **API 参数约定**：部分 API 省略 `playerId` 参数（如 `joinChannel`、`leaveChannel`、`sendChannelMessage`、`joinTournament`、`writeStorageObject`、`deleteStorageObject`），隐式使用调用上下文中的调用者身份（`currentCallerPlayerId()`：由 `dispatch_business_message` 入口的 `CallerStrandScope` 按当前 session 安装，返回即恢复；`setCurrentContext` 不写身份）。这些 API 仅在玩家消息派发上下文中可用；在定时器/Cron/房间钩子等系统上下文（`playerId == 0`）中调用将被拒绝（返回错误或 `false` 并记 WARNING），不会读到残留的其他玩家身份。需操作其他玩家或无上下文调用的 API（如 `submitTournamentScore`、`readStorageObject`、`updateWallet`）则显式接收 `playerId`/`ownerId` 参数。
+- **调用方 strand 桥接**：部分 `IGalaxyService` API（如 `httpRequest`、`startTimer`）不接收 `RuntimeContext` 参数，但需要确定调用方所在 strand 以履行 strand 亲和性契约（如 `httpRequest` 的"回调投递回调用方 strand"，§6.1 L785）。框架通过 thread_local 调用方上下文桥接（`src/core/caller_context.hpp` 的 `CallerStrandInfo`）实现：`GalaxyServiceImpl::setCurrentContext` 在全局 strand 钩子入口设置 `on_room_strand=false`；`RoomEngine::dispatch_on_*` 在房间 strand 钩子入口通过 `CallerStrandScope` RAII 设置 `on_room_strand=true` 与 `room_id`；`dispatch_business_message` 入口再通过 `CallerStrandScope` 安装当前 `player_id`/`session_id` 身份，返回即恢复（`onTimer`/`onCronJob` 回调内显式安装系统上下文身份 0）。由于 Boost.Asio strand 单线程串行执行（§3.1），thread_local 在 strand 内安全。`httpRequest` 读取该信息将回调投递到调用方 strand（房间 strand 优先，房间已解散则回退全局 strand 以避免响应丢失）；`currentCallerPlayerId()` 读取 `player_id`（无身份即 0）。
 
 ### 6.6 SDK 组成与交付规范
 
@@ -1801,7 +1803,7 @@ find third_party/install/release -type f -print0 | sort -z | xargs -0 sha256sum 
 #### 9.2.5 生成头与导出宏约定
 
 - **版本号**：`GALAXY_VERSION_MAJOR/MINOR/PATCH` 在顶层定义，经 `configure_file` 生成 `galaxy_version.h`，**禁止源码硬编码版本号**。版本规则见 9.4。
-- **导出宏**：生成头 `galaxy_export.h` 提供 `GALAXY_API`（对外接口）与 `GALAXY_LOCAL`（内部实现）；Windows 对应 `__declspec(dllexport/import)`，Linux/macOS 对应 `__attribute__((visibility("default"/"hidden")))`。**禁止各模块自行定义导出宏**。`enum` 一律不加（见 §9.5.4）。
+- **导出宏**：生成头 `galaxy_export.h` 提供 `GALAXY_API`（对外接口）与 `GALAXY_LOCAL`（内部实现）；Windows 对应 `__declspec(dllexport/import)`，Linux/macOS 对应 `__attribute__((visibility("default"/"hidden")))`。**禁止各模块自行定义导出宏**。`enum` 一律不加（见 §9.5.4）。按 §9.2.2 框架模块均为静态库（`STATIC`），Windows 下静态链接无需导出/导入修饰，`GALAXY_API` 在未定义 `GALAXY_SHARED` 时展开为空（避免静态库目标文件中的 `__declspec(dllexport)` 把框架符号写入 `galaxy_server.exe` 的 PE 导出表，见 §1.7 与验收项 E-21）；仅当实际构建 DLL 时定义 `GALAXY_SHARED`（产出方另定义 `GALAXY_EXPORTS`）才启用 `__declspec(dllexport/import)`。Linux/macOS 仍为 `__attribute__((visibility("default"/"hidden")))`。
 - **C 插件 SDK 例外**：`sdk/sdk-cpp/galaxy_plugin.h` 的 `GALAXY_PLUGIN_EXPORT` 属 C 插件 ABI 契约（§6.7 契约 7），框架核心模块不得使用。
 - **特性开关**：生成头 `galaxy_config.h` 经 `#cmakedefine` 把 `GALAXY_ENABLE_WS`、`GALAXY_ENABLE_LUA`、`GALAXY_ENABLE_TS` 物化为编译期宏，并写入 `GALAXY_PLUGIN_SUFFIX`（来自 `CMAKE_SHARED_MODULE_SUFFIX`，见 §9.5.6）；**禁止在源码中硬编码特性开关**。
 - `GALAXY_DEBUG_BUILD` 不在 `galaxy_config.h` 中——它依赖构建类型，而 `configure_file` 产不出按配置变化的头，故走生成器表达式（见 9.2.4）。

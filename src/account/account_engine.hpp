@@ -128,15 +128,15 @@ struct AccountHooks {
     // retained. Runs on the global strand; reads only global-strand state.
     std::function<bool(int player_id)> is_player_in_match;
     // Reconnect a player to their preserved room seat on a 0x0012 reconnect
-    // (section 2.2). Returns true if the player was in a room and the room
-    // is still alive (seat will be restored asynchronously by RoomEngine).
-    // Returns false if the player was not in a room, the room dissolved, or
-    // the player fled (voluntary leave) — in which case the account-layer
-    // reconnect MUST fail with ReconnectFailed (section 2.2: 逃跑 = flee).
-    // Wired by the bootstrap to RoomEngine::can_reconnect_to_room +
-    // reconnect_player. No-op (returns true) if unset (Step 5: no host).
+    // (section 2.2, problem 1). Asynchronous: the hook must invoke `done`
+    // exactly once with ReconnectFailed or Success. Wired by the bootstrap to
+    // RoomEngine::reconnect_player (which always delivers its result on the
+    // global strand and calls back exactly once); player_id==0 / not in a
+    // room calls done(Success) immediately, can_reconnect_to_room failure
+    // calls done(ReconnectFailed) immediately. Empty hook = no-op success.
     // Runs on the global strand.
-    std::function<bool(int player_id)> reconnect_player_to_room;
+    std::function<void(int player_id, std::function<void(int err_code)> done)>
+        reconnect_player_to_room;
     // GDPR export (section 2.1): export all leaderboard records for a player.
     // Returns a list of (board_name, score) pairs. Wired by the bootstrap to
     // LeaderboardEngine. Returns an empty list if unset (Step 5: no host).
@@ -212,15 +212,20 @@ public:
                       TokenCallback cb);
 
     // Reconnect (0x0012). Validates the presented access token against the
-    // in-memory store and rebinds `session` to the player. No new tokens are
-    // issued; `cb` receives an empty TokenPair on success.
+    // in-memory store and rebinds `session` to the player. The binding,
+    // token rebind, old-session kick and data load happen only AFTER the
+    // asynchronous room-seat restore succeeds (problem 1); on failure the
+    // session stays unauthenticated (kPhase2PostVersionCheck) and cb receives
+    // ReconnectFailed. No new tokens are issued.
     void reconnect(const std::string& access_token,
                    std::shared_ptr<galaxy::core::net::Session> session,
                    ResultCallback cb);
 
     // Refresh-token rotation (0x0013). Validates the refresh token, invalidates
-    // it, and issues a brand-new access/refresh pair (replay protection). The
-    // new pair is returned via `cb`.
+    // it, and issues a brand-new access/refresh pair (replay protection). On
+    // success the bound session's token hash is updated in place (problem 2);
+    // on kInvalid/kExpired the affected bound connection is closed (its token
+    // is already gone) before replying. The new pair is returned via `cb`.
     void refresh_token(const std::string& refresh_token,
                        const std::string& client_ip,
                        TokenCallback cb);
@@ -271,10 +276,13 @@ public:
     // (never-logged-in accounts are measured from created_at). Read-only.
     // Returns the matching player ids, capped at `limit`.
     std::vector<int> find_inactive_players(int days, int limit) const;
-    // Batch-delete inactive accounts. Skips players that are currently online
-    // (a dead account is by definition not logged in, and skipping avoids
-    // kicking a long-absent player who happens to be online right now).
-    // Returns the number of accounts actually deleted.
+    // Batch-delete inactive accounts (problem 10: timed framing + non-blocking
+    // DirtyBatchSync). Skips players that are currently online. The first
+    // frame runs synchronously and posts a bounded number of batches; further
+    // frames are driven by a steady_timer so the global strand is never
+    // blocked. In-memory cleanup happens per accepted batch (consistent with
+    // the queued DB deletion). Returns the number of accounts queued in the
+    // first frame; remaining progress is reported by frame logs.
     std::size_t purge_inactive_players(int days, std::size_t batch_size);
 
     // ---- Session management (section 2.1) ----------------------------------
@@ -532,11 +540,30 @@ private:
     boost::asio::steady_timer brute_force_cleanup_timer_;
 
     // Brute-force tracking (sliding windows + locks). Timestamps are
-    // wall-clock ms (system_now_ms).
+    // monotonic steady-clock ms (problem 4); banned_until in the DB stays
+    // wall-clock (system_now_ms).
     std::unordered_map<std::string, std::vector<int64_t>> email_failures_;
     std::unordered_map<std::string, int64_t> email_locks_;       // email -> expiry
     std::unordered_map<std::string, std::vector<int64_t>> ip_failures_;
     std::unordered_map<std::string, int64_t> ip_locks_;          // ip -> expiry
+
+    // Framed purge state (problem 10). Each frame posts at most a bounded
+    // number of batches via DirtyBatchSync (non-blocking; SkippedRetry keeps
+    // the offset for the next frame) and cleans memory for accepted players.
+    struct PurgeState {
+        std::vector<int> victims;
+        std::size_t off = 0;
+        std::size_t queued = 0;
+        std::size_t batch_size = 100;
+        int days = 0;
+        boost::asio::steady_timer timer;
+        explicit PurgeState(boost::asio::io_context& io) : timer(io) {}
+    };
+    // Active framed purge (problem 10), if any. Held so stop_timers() can
+    // cancel the continuation timer during shutdown and a new purge can
+    // cancel a previous in-flight chain. Global strand only.
+    std::shared_ptr<PurgeState> purge_state_;
+    void purge_inactive_frame(std::shared_ptr<PurgeState> state);
 };
 
 }  // namespace galaxy::core::account

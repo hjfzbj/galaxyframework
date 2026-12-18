@@ -972,10 +972,23 @@ def test_c05_channel_history():
         msgs = send_get_history(sock, WORLD_CHANNEL, before_time=0, count=10)
         # History is oldest-first; the last two should be Hist1, Hist2.
         texts = [m["message"] for m in msgs]
+        # Problem 16: before_time is an exclusive message-id cursor. Request
+        # older messages with before_time = id of the newest message (Hist2).
+        newest_id = msgs[-1]["id"] if msgs else 0
+        prev_id = msgs[-2]["id"] if len(msgs) >= 2 else 0
+        older = send_get_history(sock, WORLD_CHANNEL, before_time=newest_id,
+                                 count=10)
+        older_texts = [m["message"] for m in older]
+        older_ids = [m["id"] for m in older]
+        cursor_ok = (newest_id > 0 and prev_id > 0 and len(older) >= 1 and
+                     all(i < newest_id for i in older_ids) and
+                     older_ids == sorted(older_ids) and
+                     older[-1]["id"] == prev_id)
         ok = ("Hist1" in texts and "Hist2" in texts and
-              texts.index("Hist1") < texts.index("Hist2"))
+              texts.index("Hist1") < texts.index("Hist2") and cursor_ok)
         record("C-05", "PASS" if ok else "FAIL",
-               f"msgs={texts}")
+               f"msgs={texts} newest_id={newest_id} older={older_texts} "
+               f"cursor_ok={cursor_ok}")
     except Exception as e:
         record("C-05", "FAIL", f"exception: {e}")
     finally:

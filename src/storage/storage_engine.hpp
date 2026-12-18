@@ -82,7 +82,15 @@ public:
     StorageEngine(const StorageEngine&) = delete;
     StorageEngine& operator=(const StorageEngine&) = delete;
 
-    // Write or overwrite an object. ownerId is set to caller_player_id.
+    // Write or overwrite an object.
+    // * New object: ownerId is set to caller_player_id.
+    // * Existing object owned by the caller: updated in place (ownerId stays
+    //   the caller; permission is taken from the call).
+    // * Otherwise, if exactly one PUBLIC_WRITE (3) object owned by another
+    //   player exists under (collection, key), that object is updated in
+    //   place: ownerId is preserved and permission is forced to PublicWrite
+    //   (3) regardless of the argument (problem 9). Multiple such candidates
+    //   are ambiguous (WARN + false).
     // expected_version = -1: skip version check (upsert).
     // expected_version >= 0: verify current version matches; return false
     //   on mismatch (error 5002, section 5.3). Returns true on success.

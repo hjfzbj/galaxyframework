@@ -90,23 +90,6 @@ std::map<std::string, std::string> parse_label(const std::string& label) {
     return out;
 }
 
-// True if every filter key=value is present in room_label with the same value
-// (section 2.2: tag-based precise match). An empty filter matches anything.
-bool label_matches(const std::string& room_label,
-                   const std::map<std::string, std::string>& filter) {
-    if (filter.empty()) {
-        return true;
-    }
-    const std::map<std::string, std::string> room_kv = parse_label(room_label);
-    for (const auto& kv : filter) {
-        auto it = room_kv.find(kv.first);
-        if (it == room_kv.end() || it->second != kv.second) {
-            return false;
-        }
-    }
-    return true;
-}
-
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -265,7 +248,8 @@ int RoomEngine::create_room(int owner_player_id, const std::string& category,
     return err_code::Success;
 }
 
-int RoomEngine::join_room(int room_id, int player_id, const std::string& password) {
+int RoomEngine::join_room(int room_id, int player_id, const std::string& password,
+                          JoinRoomCallback on_complete) {
     auto room = find_room(room_id);
     if (!room || room->is_world()) {
         return err_code::RoomNotFound;
@@ -313,17 +297,20 @@ int RoomEngine::join_room(int room_id, int player_id, const std::string& passwor
     // concurrent join attempt for the same player is rejected as AlreadyInRoom
     // before the room-strand task runs. If the room dissolves or mutable
     // conditions change before the room-strand task runs, the task posts the
-    // mapping removal back to the global strand.
+    // mapping removal back to the global strand and (problem 8) reports the
+    // actual failure via on_complete instead of silently rolling back.
     player_to_room_[player_id] = room_id;
 
     auto weak = std::weak_ptr<Room>(room);
-    boost::asio::post(room->strand(), [weak, player_id, this]() {
+    boost::asio::post(room->strand(), [weak, player_id, on_complete, this]() {
         auto r = weak.lock();
         if (!r) {
-            // Room dissolved before the task ran: drop the optimistic mapping.
+            // Room dissolved before the task ran: drop the optimistic mapping
+            // then report RoomNotFound (problem 8).
             core::concurrency::post_to_strand(monitor_, global_strand_,
-                [this, player_id]() {
+                [this, player_id, on_complete]() {
                     player_to_room_.erase(player_id);
+                    if (on_complete) on_complete(err_code::RoomNotFound);
                 });
             return;
         }
@@ -331,39 +318,50 @@ int RoomEngine::join_room(int room_id, int player_id, const std::string& passwor
         // do not fire any more hooks. Undo the optimistic mapping.
         if (r->is_dissolved()) {
             core::concurrency::post_to_strand(monitor_, global_strand_,
-                [this, player_id]() {
+                [this, player_id, on_complete]() {
                     player_to_room_.erase(player_id);
+                    if (on_complete) on_complete(err_code::RoomNotFound);
                 });
             return;
         }
         // Re-validate mutable conditions on the room strand (serial).
         if (r->is_full() || r->locked()) {
+            const int fail = r->is_full() ? err_code::RoomFull
+                                          : err_code::RoomLocked;
             core::concurrency::post_to_strand(monitor_, global_strand_,
-                [this, player_id]() {
+                [this, player_id, on_complete, fail]() {
                     player_to_room_.erase(player_id);
+                    if (on_complete) on_complete(fail);
                 });
             return;
         }
         r->add_player(player_id);
-        dispatch_on_player_enter(r->room_id(), player_id);
+        const int rid = r->room_id();
+        dispatch_on_player_enter(rid, player_id);
         LOG_DEBUG("room") << "player " << player_id << " joined room "
-                          << r->room_id();
+                          << rid;
+        if (on_complete) {
+            // Report the final seat result on the global strand.
+            core::concurrency::post_to_strand(monitor_, global_strand_,
+                [on_complete]() { on_complete(err_code::Success); });
+        }
     });
 
     return err_code::Success;
 }
 
 int RoomEngine::quick_join(const std::string& category, int player_id,
-                           int& out_room_id) {
+                           int& out_room_id, QuickJoinCallback on_complete) {
     if (is_player_actively_in_room(player_id)) {
         return err_code::AlreadyInRoom;
     }
     // Pick the most recent (highest id) non-full, non-encrypted, unlocked,
-    // PREPARING room of the requested category (section 2.2).
+    // PREPARING room of the requested category (section 2.2). Problem 20:
+    // rooms_ is ordered by id; reverse iteration stops at the first match, so
+    // no full-table scan is needed.
     std::shared_ptr<Room> picked;
-    int picked_id = -1;
-    for (const auto& kv : rooms_) {
-        const auto& r = kv.second;
+    for (auto it = rooms_.rbegin(); it != rooms_.rend(); ++it) {
+        const auto& r = it->second;
         if (r->is_world()) {
             continue;
         }
@@ -385,16 +383,20 @@ int RoomEngine::quick_join(const std::string& category, int player_id,
         if (r->has_fled(player_id)) {
             continue;
         }
-        if (kv.first > picked_id) {
-            picked_id = kv.first;
-            picked = r;
-        }
+        picked = r;
+        break;  // highest-id usable room
     }
     if (!picked) {
         return err_code::RoomNotFound;
     }
     out_room_id = picked->room_id();
-    // Reuse the by-id join path (no password; non-encrypted room).
+    // Reuse the by-id join path (no password; non-encrypted room). Problem 8:
+    // the completion callback carries err_code + room_id BY VALUE.
+    if (on_complete) {
+        const int rid = picked->room_id();
+        return join_room(rid, player_id, std::string{},
+            [on_complete, rid](int ec) { on_complete(ec, rid); });
+    }
     return join_room(picked->room_id(), player_id, std::string{});
 }
 
@@ -904,16 +906,18 @@ void RoomEngine::handle_player_disconnect(int player_id, bool intentional) {
 
 std::vector<galaxy::RoomSummary> RoomEngine::get_room_list(
     const std::string& label, int min_size, int max_size, int limit) const {
-    // Section 2.2: collect all matching rooms, then sort by room_id descending
-    // (newest first, since ids are monotonic) before applying the limit. This
-    // gives a deterministic order consistent with quick_join's "prefer newest"
-    // semantics; an unordered_map iteration order would non-deterministically
-    // drop newer rooms when the limit is hit.
+    // Section 2.2: newest first (room ids are monotonic). Problem 13:
+    // rooms_ is ordered by id, walked in descending order with early stop at
+    // `limit`; parsed labels are cached (keyed by room id + validated against
+    // the raw label string) instead of being re-parsed on every request.
     std::vector<galaxy::RoomSummary> out;
     const auto filter = parse_label(label);
     const std::size_t effective_limit = (limit <= 0) ? 100 : static_cast<std::size_t>(limit);
-    for (const auto& kv : rooms_) {
-        const auto& room = kv.second;
+    if (effective_limit == 0) {
+        return out;
+    }
+    for (auto it = rooms_.rbegin(); it != rooms_.rend(); ++it) {
+        const auto& room = it->second;
         // Section 2.2: the world-chat room is invisible to get_room_list.
         if (room->is_world()) {
             continue;
@@ -925,17 +929,35 @@ std::vector<galaxy::RoomSummary> RoomEngine::get_room_list(
         if (max_size > 0 && count > max_size) {
             continue;
         }
-        if (!label_matches(room->label(), filter)) {
-            continue;
+        if (!filter.empty()) {
+            const std::string cur_label = room->label();
+            const std::map<std::string, std::string>* kv = nullptr;
+            std::map<std::string, std::string> parsed_tmp;
+            auto cit = label_cache_.find(room->room_id());
+            if (cit != label_cache_.end() && cit->second.first == cur_label) {
+                kv = &cit->second.second;
+            } else {
+                parsed_tmp = parse_label(cur_label);
+                label_cache_[room->room_id()] =
+                    std::make_pair(cur_label, parsed_tmp);
+                kv = &label_cache_[room->room_id()].second;
+            }
+            bool match = true;
+            for (const auto& f : filter) {
+                auto kit = kv->find(f.first);
+                if (kit == kv->end() || kit->second != f.second) {
+                    match = false;
+                    break;
+                }
+            }
+            if (!match) {
+                continue;
+            }
         }
         out.push_back(room->summary());
-    }
-    std::sort(out.begin(), out.end(),
-        [](const galaxy::RoomSummary& a, const galaxy::RoomSummary& b) {
-            return a.roomId > b.roomId;  // descending: newest first
-        });
-    if (out.size() > effective_limit) {
-        out.resize(effective_limit);
+        if (out.size() >= effective_limit) {
+            break;
+        }
     }
     return out;
 }
@@ -1110,7 +1132,9 @@ std::vector<int> RoomEngine::get_world_room_players() const {
     if (!world_room_) {
         return {};
     }
-    return world_room_->seated_player_ids();
+    // Problem 11: broadcast enumeration does not need seating order; skip the
+    // O(N log N) sort inside seated_player_ids().
+    return world_room_->player_ids_unsorted();
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,6 +1164,8 @@ void RoomEngine::global_remove_room(int room_id) {
         room = std::move(it->second);
         rooms_.erase(it);
     }
+    // Problem 13: drop the cached parsed label of the removed room.
+    label_cache_.erase(room_id);
     // Section 2.2: do NOT erase player_to_room_ mappings here. Stale mappings
     // (pointing at the now-removed room) are kept so can_reconnect_to_room can
     // detect "player was in a room that dissolved" and reject the 0x0012

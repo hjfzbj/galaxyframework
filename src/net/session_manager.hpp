@@ -174,9 +174,15 @@ public:
     // vector if the player has no active sessions. Must be called on the
     // global strand (section 2.1: session management API runs on the global
     // strand). The account engine uses this to implement getActiveSessions
-    // and revokeSession.
+    // and revokeSession. Uses the player -> session reverse index (problem
+    // 11), so lookup is O(sessions of that player), not O(all sessions).
     std::vector<std::shared_ptr<Session>> find_sessions_by_player(
         int player_id) const;
+
+    // Register a bound session in the player -> session reverse index
+    // (problem 11). Must be called on the global strand by AccountEngine
+    // right after Session::bind_player() succeeds (login / reconnect).
+    void on_player_bound(const std::shared_ptr<Session>& session);
 
 private:
     // Scan timer callback (runs on the global strand). Closes sessions whose
@@ -197,6 +203,10 @@ private:
 
     // Session table. Accessed only on the global strand.
     std::unordered_map<std::uint64_t, std::shared_ptr<Session>> sessions_;
+    // Player -> bound sessions reverse index (problem 11). Global strand
+    // only. Populated by on_player_bound(), cleaned in remove_session().
+    std::unordered_map<int, std::vector<std::weak_ptr<Session>>>
+        player_sessions_;
     std::atomic<std::uint64_t> next_session_id_{1};
     std::atomic<std::size_t> session_count_{0};
     // Per-protocol breakdown (section 2.6: "各协议在线数"). Incremented in

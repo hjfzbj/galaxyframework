@@ -174,7 +174,7 @@ public:
     virtual void sendNotificationBatch(const std::vector<int>& playerIds, int code, const std::string& content, bool persistent) = 0;
     virtual std::vector<Notification> getNotifications(int playerId, int64_t cursor, int limit) = 0;
     virtual void markNotificationsRead(int playerId, const std::vector<int64_t>& notificationIds) = 0;
-    virtual void deleteNotifications(int playerId, int64_t beforeTime) = 0;
+    virtual void deleteNotifications(int playerId, int64_t beforeTime) = 0;  // exclusive notification-id cursor (<=0 deletes all)
 
     // ---- Chat channels ----
     // joinChannel/leaveChannel/sendChannelMessage: global strand or room strand.
@@ -182,7 +182,7 @@ public:
     virtual void joinChannel(const std::string& channelId) = 0;
     virtual void leaveChannel(const std::string& channelId) = 0;
     virtual void sendChannelMessage(const std::string& channelId, const std::string& message) = 0;
-    virtual std::vector<ChatMessage> getChannelHistory(const std::string& channelId, int64_t beforeTime, int count) = 0;
+    virtual std::vector<ChatMessage> getChannelHistory(const std::string& channelId, int64_t beforeTime, int count) = 0;  // beforeTime = exclusive message-id cursor (<=0 = most recent)
 
     // ---- Tournament (global strand only) ----
     virtual std::string createTournament(const TournamentConfig& config) = 0;  // returns tournamentId (UUID v4)

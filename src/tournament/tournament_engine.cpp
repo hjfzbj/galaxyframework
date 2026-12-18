@@ -47,6 +47,7 @@
 #include "utils/cron_parser.hpp"   // get_next_cron_time (section 2.8 reset)
 #include "utils/crypto_utils.hpp"  // generate_uuid (section 6.1, canonical impl)
 #include "utils/hook_timer.hpp"    // invoke_hook (section 3.1 hook monitoring)
+#include "utils/platform/platform.hpp"  // steady_now_ms (problem 4)
 #include "galaxy_version.h"        // versionString() for RuntimeContext
 #include "galaxy/IGameLogicHost.h"  // full host definition for hook dispatch
 
@@ -77,6 +78,17 @@ int64_t now_system_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::system_clock::now().time_since_epoch())
         .count();
+}
+
+// Problem 4: timer waits must not depend on system_clock deltas (wall-clock
+// can jump). Convert a wall-clock target timestamp into a monotonic steady
+// deadline once: steady_now + (target_wall - wall_now). The timer is then
+// armed against steady_now_ms(), and tick() still keeps the wall-clock
+// comparison as a defensive fallback.
+int64_t steady_deadline_from_wall_ms(int64_t target_wall_ms) {
+    const int64_t steady_now = galaxy::core::platform::steady_now_ms();
+    const int64_t wall_now = now_system_ms();
+    return steady_now + (target_wall_ms - wall_now);
 }
 
 // Map a Tournament struct to its public TournamentInfo view (section 2.8).
@@ -340,12 +352,16 @@ void TournamentEngine::tick() {
 // ---------------------------------------------------------------------------
 
 void TournamentEngine::arm_state_timers(Tournament& t) {
-    const int64_t now = now_system_sec();
     if (t.status == 0) {
         // SCHEDULED: arm the start timer (start_time>0). A start_time of 0
         // means the tournament was created ACTIVE and never reaches here.
         if (t.start_time > 0) {
-            const int64_t delay_ms = (t.start_time - now) * 1000;
+            // Problem 4: wall-clock target converted to a monotonic steady
+            // deadline; the remaining delay is measured on steady_clock.
+            const int64_t deadline_ms =
+                steady_deadline_from_wall_ms(t.start_time * 1000);
+            const int64_t delay_ms =
+                deadline_ms - galaxy::core::platform::steady_now_ms();
             if (delay_ms > 0) {
                 if (!t.start_timer) {
                     t.start_timer =
@@ -372,8 +388,12 @@ void TournamentEngine::arm_state_timers(Tournament& t) {
         }
     } else if (t.status == 1) {
         // ACTIVE: arm the end timer (startTime + duration).
+        // Problem 4: steady-clock deadline derived from the wall target.
         const int64_t end_time = t.start_time + t.duration;
-        const int64_t delay_ms = (end_time - now) * 1000;
+        const int64_t deadline_ms =
+            steady_deadline_from_wall_ms(end_time * 1000);
+        const int64_t delay_ms =
+            deadline_ms - galaxy::core::platform::steady_now_ms();
         if (delay_ms > 0) {
             if (!t.end_timer) {
                 t.end_timer =
@@ -412,7 +432,14 @@ void TournamentEngine::arm_reset_timer(Tournament& t) {
         return;
     }
 
-    const int64_t delay_ms = next_ms - now_ms;
+    // Problem 4: cron computes the next wall-clock hit; the wait is measured
+    // against a steady-clock deadline instead of a system_clock delta.
+    const int64_t deadline_ms = steady_deadline_from_wall_ms(next_ms);
+    int64_t delay_ms =
+        deadline_ms - galaxy::core::platform::steady_now_ms();
+    if (delay_ms < 0) {
+        delay_ms = 0;
+    }
     if (!t.reset_timer) {
         t.reset_timer = std::make_unique<boost::asio::steady_timer>(io_);
     }

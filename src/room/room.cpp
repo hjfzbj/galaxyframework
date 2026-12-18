@@ -179,6 +179,17 @@ std::vector<int> Room::seated_player_ids() const {
     return ids;
 }
 
+std::vector<int> Room::player_ids_unsorted() const {
+    // Problem 11: unordered enumeration for broadcast paths (no O(N log N)
+    // sort per broadcast).
+    std::vector<int> ids;
+    ids.reserve(players_.size());
+    for (const auto& kv : players_) {
+        ids.push_back(kv.first);
+    }
+    return ids;
+}
+
 bool Room::all_ready() const {
     if (players_.empty()) {
         return false;

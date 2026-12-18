@@ -47,7 +47,7 @@ message MarkNotificationsReadResponse {
 
 // Delete notifications request (message ID 0x0084).
 message DeleteNotificationsRequest {
-    int64 before_time = 1;
+    int64 before_time = 1;  // exclusive notification-id cursor: delete rows with id < before_time (<=0 deletes all)
 }
 
 // Delete notifications response (message ID 0x0085).

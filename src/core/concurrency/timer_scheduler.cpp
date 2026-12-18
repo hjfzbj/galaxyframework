@@ -28,8 +28,8 @@ TimerScheduler::~TimerScheduler() {
     count_.store(0, std::memory_order_relaxed);
 }
 
-std::uint64_t TimerScheduler::startTimer(int roomId, int ms, bool repeat,
-                                         TimerCallback cb) {
+std::uint64_t TimerScheduler::startTimer(int roomId, std::int64_t ms,
+                                         bool repeat, TimerCallback cb) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (count_.load(std::memory_order_relaxed) >= max_timers_) {
         // Limit reached: reject creation. The caller logs the WARNING.
@@ -83,6 +83,7 @@ std::size_t TimerScheduler::timerCount() const {
 
 void TimerScheduler::armTimer(const std::shared_ptr<TimerEntry>& entry) {
     entry->timer.expires_after(std::chrono::milliseconds(entry->ms));
+
     // Capture a shared_ptr copy so the entry outlives the map slot (a
     // concurrent cancelTimer erases the slot but the in-flight handler keeps
     // the entry alive until it runs with operation_aborted).

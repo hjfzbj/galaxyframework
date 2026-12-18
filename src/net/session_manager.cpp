@@ -4,6 +4,7 @@
 // (sections 3.1, 4.5 of server_design.md).
 #include "session_manager.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 #include <vector>
@@ -169,16 +170,19 @@ void SessionManager::on_connect(std::shared_ptr<ConnectionBase> connection) {
                           // fires after every valid business message from a
                           // bound session, refreshing the access-token sliding
                           // window (section 2.1). The hook runs on the global
-                          // strand (forward_business posts there).
+                          // strand (forward_business posts there). Problem 6:
+                          // the handler returns whether the message was legal
+                          // + parsed, and activity only refreshes when true.
                           auto bm = self->business_handler_;
                           auto act = self->activity_handler_;
                           Session::BusinessMessageHandler bm_wrapper =
                               [bm, act](std::shared_ptr<Session> s,
-                                        const Frame& f) {
-                                  if (bm) bm(s, f);
-                                  if (act && s->player_id() != 0) {
+                                        const Frame& f) -> bool {
+                                  const bool valid = bm ? bm(s, f) : false;
+                                  if (valid && act && s->player_id() != 0) {
                                       act(s);
                                   }
+                                  return valid;
                               };
 
                           session->start(self->version_check_handler_,
@@ -276,23 +280,69 @@ void SessionManager::remove_session(std::uint64_t session_id) {
         } else {
             tcp_session_count_.fetch_sub(1, std::memory_order_relaxed);
         }
+        // Drop the session from the player -> session reverse index
+        // (problem 11). Global strand only.
+        if (it->second) {
+            const int pid = it->second->player_id();
+            if (pid != 0) {
+                auto pit = player_sessions_.find(pid);
+                if (pit != player_sessions_.end()) {
+                    auto& vec = pit->second;
+                    vec.erase(
+                        std::remove_if(vec.begin(), vec.end(),
+                                       [session_id](const std::weak_ptr<Session>& w) {
+                                           auto sp = w.lock();
+                                           return !sp ||
+                                                  sp->session_id() == session_id;
+                                       }),
+                        vec.end());
+                    if (vec.empty()) {
+                        player_sessions_.erase(pit);
+                    }
+                }
+            }
+        }
         sessions_.erase(it);
         session_count_.store(sessions_.size(), std::memory_order_release);
         LOG_DEBUG("net") << "session " << session_id << " removed from table";
     }
 }
 
+void SessionManager::on_player_bound(
+    const std::shared_ptr<Session>& session) {
+    // Global strand only. Reverse index registration after Session::bind_player
+    // (problem 11); dedupe by session id so repeated calls are harmless.
+    if (!session || session->player_id() == 0) {
+        return;
+    }
+    const int pid = session->player_id();
+    auto& vec = player_sessions_[pid];
+    for (const auto& w : vec) {
+        auto sp = w.lock();
+        if (sp && sp->session_id() == session->session_id()) {
+            return;
+        }
+    }
+    vec.push_back(session);
+}
+
 std::vector<std::shared_ptr<Session>>
 SessionManager::find_sessions_by_player(int player_id) const {
     // Global strand only (section 2.1: session management API runs on the
-    // global strand). Iterates the session table and collects all sessions
-    // bound to the given player_id. A player may have multiple sessions
-    // during single-end login replacement (the old session is being kicked
-    // while the new one is being bound).
+    // global strand). O(sessions of that player) via the reverse index
+    // (problem 11); skips expired weak entries (callers skip kClosed sessions
+    // where an active connection is required).
     std::vector<std::shared_ptr<Session>> result;
-    for (const auto& [_, session] : sessions_) {
-        if (session->player_id() == player_id) {
-            result.push_back(session);
+    auto it = player_sessions_.find(player_id);
+    if (it == player_sessions_.end()) {
+        return result;
+    }
+    result.reserve(it->second.size());
+    for (const auto& w : it->second) {
+        if (auto sp = w.lock()) {
+            if (sp->player_id() == player_id) {
+                result.push_back(std::move(sp));
+            }
         }
     }
     return result;

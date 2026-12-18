@@ -88,6 +88,34 @@ struct HttpResult {
 };
 HttpResult g_http_result;
 
+// Problem 18 test support: pending notification to be sent from the onTimer
+// hook (a system context, not a player dispatch). Set by test/notify_via_timer
+// RPC and consumed by on_timer on the global strand.
+struct PendingTimerNotification {
+    bool active = false;
+    int pid = 0;
+    int code = 0;
+    std::string content;
+};
+PendingTimerNotification g_pending_timer_notif;
+
+// Problem 15 test support: call writeStorageObject from the onTimer hook
+// (a system context with playerId=0). The framework must reject it with a
+// WARN "no caller context" and return 0 (no DB row).
+struct PendingTimerStorage {
+    bool active = false;
+    std::string collection;
+    std::string key;
+    std::vector<uint8_t> value;
+};
+PendingTimerStorage g_pending_timer_storage;
+
+// Problem 7 test support: let a match hook mutate the match pool synchronously
+// while the framework is dispatching hook results (timeout sweep / expand
+// tick). Consumed once (exchange(0)) to avoid recursive hook loops.
+std::atomic<int> g_match_cancel_target{0};
+std::atomic<int> g_expand_cancel_enabled{0};
+
 // Deadlock-test trigger: when set, onGameStart calls markDirty (a
 // "global or room strand" API with auto-post) to verify the framework
 // avoids deadlock by posting back to the global strand (E-23).
@@ -294,6 +322,12 @@ constexpr const char* kRpcTestSendNotifBatch    = "test/send_notification_batch"
 constexpr const char* kRpcTestGetNotifs         = "test/get_notifications";
 constexpr const char* kRpcTestMarkRead          = "test/mark_read";
 constexpr const char* kRpcTestDeleteNotifs      = "test/delete_notifications";
+constexpr const char* kRpcTestNotifOnTimer      = "test/notify_via_timer";
+constexpr const char* kRpcTestStartTimerCustom  = "test/start_timer_custom";
+constexpr const char* kRpcTestScheduleCronCustom = "test/schedule_cron_custom";
+constexpr const char* kRpcTestStorageOnTimer    = "test/storage_on_timer";
+constexpr const char* kRpcTestMatchCancelHook   = "test/set_match_cancel_hook";
+constexpr const char* kRpcTestExpandCancelHook  = "test/set_expand_cancel_hook";
 // §2.8 tournament test RPCs (T-01~T-13). These expose the tournament SDK APIs
 // (createTournament / joinTournament / submitTournamentScore / cancelTournament
 // / getTournamentInfo / getTournamentList) that have no client-facing message
@@ -575,6 +609,29 @@ void on_timer(const GalaxyRuntimeContext* ctx, uint64_t timerId) {
     (void)ctx;
     apply_slow_hook("onTimer");
     log_hook("onTimer", "tid=" + std::to_string(timerId));
+    if (g_pending_timer_notif.active) {
+        PendingTimerNotification n = g_pending_timer_notif;
+        g_pending_timer_notif.active = false;
+        if (g_api != nullptr && g_api->sendNotification != nullptr) {
+            g_api->sendNotification(n.pid, n.code, n.content.c_str(), 1);
+        }
+    }
+    if (g_pending_timer_storage.active) {
+        PendingTimerStorage st = g_pending_timer_storage;
+        g_pending_timer_storage.active = false;
+        int32_t ok = 0;
+        if (g_api != nullptr && g_api->writeStorageObject != nullptr) {
+            ok = g_api->writeStorageObject(
+                st.collection.c_str(), st.key.c_str(),
+                st.value.empty() ? nullptr : st.value.data(),
+                static_cast<int32_t>(st.value.size()), 1, -1);
+        }
+        if (g_api != nullptr && g_api->log != nullptr) {
+            g_api->log(GALAXY_LOG_INFO,
+                       ok ? "storage_on_timer result=ok"
+                          : "storage_on_timer result=fail");
+        }
+    }
 }
 
 void on_cron_job(const GalaxyRuntimeContext* ctx, uint64_t jobId) {
@@ -631,11 +688,16 @@ GalaxyBuffer on_match_request(const GalaxyRuntimeContext* ctx,
 
 char* on_match_criteria_expand(const GalaxyRuntimeContext* ctx,
                                const char* currentCriteria, int32_t round) {
-    (void)ctx;
     apply_slow_hook("onMatchCriteriaExpand");
     log_hook("onMatchCriteriaExpand",
              "round=" + std::to_string(round) +
              " criteria=" + (currentCriteria ? currentCriteria : ""));
+    if (g_expand_cancel_enabled.exchange(0, std::memory_order_relaxed) != 0) {
+        int pid = ctx ? ctx->playerId : 0;
+        if (pid != 0 && g_api != nullptr && g_api->cancelMatch != nullptr) {
+            g_api->cancelMatch(pid);
+        }
+    }
     // After round 3, return empty (match all).
     if (round >= 3) return dup_cstr("");
     return dup_cstr(currentCriteria ? currentCriteria : "");
@@ -648,6 +710,11 @@ void on_match_canceled(const GalaxyRuntimeContext* ctx, int32_t playerId,
     log_hook("onMatchCanceled",
              "pid=" + std::to_string(playerId) +
              " reason=" + std::to_string(reason));
+    const int target =
+        g_match_cancel_target.exchange(0, std::memory_order_relaxed);
+    if (target != 0 && g_api != nullptr && g_api->cancelMatch != nullptr) {
+        g_api->cancelMatch(target);
+    }
 }
 
 void on_match_success(const GalaxyRuntimeContext* ctx,
@@ -2696,9 +2763,109 @@ GalaxyBuffer on_rpc_request(const GalaxyRuntimeContext* ctx,
         return dup_string_buffer("ok");
     }
 
+    if (id == kRpcTestStartTimerCustom) {
+        // Problem 3: start a timer with a 64-bit millisecond delay.
+        // Payload: "room_id ms repeat" (all ASCII integers).
+        const std::string body(reinterpret_cast<const char*>(payload),
+                               static_cast<size_t>(payloadLen));
+        int room_id = -1, repeat = 0;
+        long long ms = 0;
+        std::sscanf(body.c_str(), "%d %lld %d", &room_id, &ms, &repeat);
+        const uint64_t tid = g_api->startTimer(room_id, ms, repeat ? 1 : 0);
+        return dup_string_buffer(std::to_string(tid));
+    }
+
+    if (id == kRpcTestScheduleCronCustom) {
+        // Problem 3: schedule a cron job from a cron expression supplied by
+        // the payload. Returns the job id (0 = rejected).
+        const std::string body(reinterpret_cast<const char*>(payload),
+                               static_cast<size_t>(payloadLen));
+        const uint64_t jid = g_api->scheduleCronJob(body.c_str());
+        return dup_string_buffer(std::to_string(jid));
+    }
+
+    if (id == kRpcTestMatchCancelHook) {
+        // Problem 7: arm onMatchCanceled to call cancelMatch(target) once.
+        // Payload: "target_pid" (0 = disarm).
+        const std::string body(reinterpret_cast<const char*>(payload),
+                               static_cast<size_t>(payloadLen));
+        int target = 0;
+        std::sscanf(body.c_str(), "%d", &target);
+        g_match_cancel_target.store(target, std::memory_order_relaxed);
+        return dup_string_buffer("ok");
+    }
+
+    if (id == kRpcTestExpandCancelHook) {
+        // Problem 7: arm onMatchCriteriaExpand to cancel the hook's player
+        // once (mutating the match pool while the expand tick runs).
+        const std::string body(reinterpret_cast<const char*>(payload),
+                               static_cast<size_t>(payloadLen));
+        int enabled = 0;
+        std::sscanf(body.c_str(), "%d", &enabled);
+        g_expand_cancel_enabled.store(enabled ? 1 : 0, std::memory_order_relaxed);
+        return dup_string_buffer("ok");
+    }
+
+    if (id == kRpcTestNotifOnTimer) {
+        // Problem 18: schedule a global one-shot timer whose onTimer hook
+        // calls sendNotification. The hook runs in a system context, so the
+        // persisted sender_id must be -1 (kSystemSender).
+        // Payload: "pid code|content"
+        const std::string body(reinterpret_cast<const char*>(payload),
+                               static_cast<size_t>(payloadLen));
+        const size_t bar = body.find('|');
+        const std::string header = (bar == std::string::npos) ? body : body.substr(0, bar);
+        const std::string content = (bar == std::string::npos) ? "" : body.substr(bar + 1);
+        int pid = 0, code = 0;
+        std::sscanf(header.c_str(), "%d %d", &pid, &code);
+        g_pending_timer_notif.active = true;
+        g_pending_timer_notif.pid = pid;
+        g_pending_timer_notif.code = code;
+        g_pending_timer_notif.content = content;
+        const uint64_t tid = g_api->startTimer(-1, 100, 0);
+        if (tid == 0) {
+            g_pending_timer_notif.active = false;
+            return dup_string_buffer("fail|timer");
+        }
+        return dup_string_buffer("ok");
+    }
+
+    if (id == kRpcTestStorageOnTimer) {
+        // Problem 15: attempt writeStorageObject from a global timer hook
+        // (system context, currentCallerPlayerId()==0 -> must be rejected).
+        // Payload: "collection|key|hexvalue"
+        const std::string body(reinterpret_cast<const char*>(payload),
+                               static_cast<size_t>(payloadLen));
+        const size_t b1 = body.find('|');
+        const size_t b2 = (b1 == std::string::npos) ? std::string::npos
+                                                     : body.find('|', b1 + 1);
+        if (b1 == std::string::npos || b2 == std::string::npos) {
+            return dup_string_buffer("fail|args");
+        }
+        g_pending_timer_storage.collection = body.substr(0, b1);
+        g_pending_timer_storage.key = body.substr(b1 + 1, b2 - b1 - 1);
+        g_pending_timer_storage.value.clear();
+        const std::string hex = body.substr(b2 + 1);
+        for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+            int hi = hex_nibble(hex[i]);
+            int lo = hex_nibble(hex[i + 1]);
+            if (hi < 0 || lo < 0) break;
+            g_pending_timer_storage.value.push_back(
+                static_cast<uint8_t>((hi << 4) | lo));
+        }
+        g_pending_timer_storage.active = true;
+        const uint64_t tid = g_api->startTimer(-1, 100, 0);
+        if (tid == 0) {
+            g_pending_timer_storage.active = false;
+            return dup_string_buffer("fail|timer");
+        }
+        return dup_string_buffer("ok");
+    }
+
     if (id == kRpcTestDeleteNotifs) {
-        // N-07: delete notifications before a timestamp.
-        // Payload: "pid before_time" (ASCII, before_time is int64 ms epoch)
+        // N-07: delete notifications with id < before_time (exclusive id cursor;
+        // <= 0 deletes all of the player's notifications).
+        // Payload: "pid before_time" (ASCII, before_time is an int64 id cursor)
         const std::string body(reinterpret_cast<const char*>(payload),
                                static_cast<size_t>(payloadLen));
         int pid = 0;
@@ -2966,6 +3133,12 @@ GALAXY_PLUGIN_EXPORT GALAXY_CDECL const GalaxyHooks* galaxy_plugin_init(
     api->register_rpc(kRpcTestGetNotifs);
     api->register_rpc(kRpcTestMarkRead);
     api->register_rpc(kRpcTestDeleteNotifs);
+    api->register_rpc(kRpcTestNotifOnTimer);
+    api->register_rpc(kRpcTestStorageOnTimer);
+    api->register_rpc(kRpcTestStartTimerCustom);
+    api->register_rpc(kRpcTestScheduleCronCustom);
+    api->register_rpc(kRpcTestMatchCancelHook);
+    api->register_rpc(kRpcTestExpandCancelHook);
     api->register_rpc(kRpcTestTourCreate);
     api->register_rpc(kRpcTestTourJoin);
     api->register_rpc(kRpcTestTourSubmit);

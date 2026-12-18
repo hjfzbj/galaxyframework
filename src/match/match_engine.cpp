@@ -181,6 +181,7 @@ int MatchEngine::enqueue(int player_id, int required_players,
     entry.match_criteria = match_criteria;
     entry.expand_round = 0;
     entry.last_expand_ms = now;
+    entry.enqueue_seq = ++next_enqueue_seq_;
     pool_[player_id] = entry;
     dispatch_on_match_enqueued(player_id, eff_required, user_match_data,
                                match_criteria);
@@ -262,14 +263,21 @@ void MatchEngine::on_match_tick() {
     const int64_t timeout_ms =
         static_cast<int64_t>(config_.timeout_sec) * 1000;
     if (timeout_ms > 0) {
+        // Problem 7: collect first, erase all, THEN dispatch. The hook may
+        // synchronously call cancelMatch / enqueue, which mutates pool_
+        // (erase / rehash); dispatching inside the erase loop would
+        // invalidate the iterator.
+        std::vector<int> timed_out;
         for (auto it = pool_.begin(); it != pool_.end();) {
             if ((now - it->second.enter_time_ms) > timeout_ms) {
-                const int pid = it->first;
+                timed_out.push_back(it->first);
                 it = pool_.erase(it);
-                dispatch_on_match_canceled(pid, /*reason=*/3);
             } else {
                 ++it;
             }
+        }
+        for (int pid : timed_out) {
+            dispatch_on_match_canceled(pid, /*reason=*/3);
         }
     }
     if (pool_.empty()) {
@@ -333,21 +341,49 @@ void MatchEngine::on_expand_tick() {
     const int64_t now = now_steady_ms();
     const int64_t expand_interval_ms =
         static_cast<int64_t>(config_.criteria_expand_interval_sec) * 1000;
-    for (auto& kv : pool_) {
-        MatchEntry& entry = kv.second;
-        if (entry.expand_round >= config_.criteria_expand_max_rounds) {
+    // Problem 7: snapshot the candidates before dispatching. Hooks run
+    // synchronously (invoke_hook returns `relaxed`), so the pool must not be
+    // iterated or hold live references across the dispatch — a hook may
+    // call cancelMatch / enqueue, invalidating iterators/references. Results
+    // are written back by re-looking up each player id.
+    struct ExpandCandidate {
+        int player_id = 0;
+        std::string criteria;
+        int round = 0;
+        std::uint64_t enqueue_seq = 0;
+    };
+    std::vector<ExpandCandidate> candidates;
+    for (const auto& kv : pool_) {
+        const MatchEntry& e = kv.second;
+        if (e.expand_round >= config_.criteria_expand_max_rounds) {
             continue;
         }
-        if ((now - entry.last_expand_ms) < expand_interval_ms) {
+        if ((now - e.last_expand_ms) < expand_interval_ms) {
             continue;
         }
+        candidates.push_back({e.player_id, e.match_criteria,
+                              e.expand_round + 1, e.enqueue_seq});
+    }
+    for (const auto& c : candidates) {
         std::string relaxed = dispatch_on_match_criteria_expand(
-            entry.player_id, entry.match_criteria, entry.expand_round + 1);
-        if (!relaxed.empty()) {
-            entry.match_criteria = relaxed;
+            c.player_id, c.criteria, c.round);
+        auto it = pool_.find(c.player_id);
+        if (it == pool_.end()) {
+            continue;  // cancelled inside the hook; skip write-back
         }
-        ++entry.expand_round;
-        entry.last_expand_ms = now;
+        // The hook may cancel and immediately re-enqueue the same player.
+        // The monotonic enqueue generation distinguishes the new entry from
+        // the snapshotted one even if both share the same steady millisecond,
+        // so the new entry never inherits the old expansion round/relaxed
+        // criteria.
+        if (it->second.enqueue_seq != c.enqueue_seq) {
+            continue;
+        }
+        if (!relaxed.empty()) {
+            it->second.match_criteria = relaxed;
+        }
+        it->second.expand_round = c.round;
+        it->second.last_expand_ms = now;
     }
     arm_expand_timer();
 }
@@ -454,28 +490,59 @@ bool MatchEngine::form_room(const std::vector<int>& player_ids,
     }
     // Join the remaining players (section 2.5: "全员加入"). join_room validates
     // synchronously (returns the error code) while the seat mutation + enter
-    // hook run on the room strand; a rejection here is a validation failure.
+    // hook run on the room strand. Problem 8: the seat mutation is async, so
+    // the join completion callbacks are awaited; a failure reported by either
+    // the sync precheck or the async second check dissolves the room and
+    // notifies all matched players (section 2.5: "直接解散该房间并通知所有匹配
+    // 成功玩家匹配失败，避免产生无效空房间").
+    const int rid = out_room_id;
+    auto remaining = std::make_shared<std::size_t>(player_ids.size() - 1);
+    auto failed = std::make_shared<bool>(false);
+    auto players_copy = std::make_shared<std::vector<int>>(player_ids);
+    auto fail_room = [this, rid, failed, players_copy](int rc) {
+        if (*failed) {
+            return;
+        }
+        *failed = true;
+        LOG_WARN("match") << "form_room: join_room failed rc=" << rc
+                          << " in room " << rid
+                          << "; dissolving matchmade room";
+        room_engine_->dismiss_room(rid);
+        for (int pid : *players_copy) {
+            dispatch_on_match_canceled(pid, /*reason=*/4);
+        }
+    };
     for (std::size_t i = 1; i < player_ids.size(); ++i) {
-        int jrc = room_engine_->join_room(out_room_id, player_ids[i],
-                                          /*password=*/std::string{});
+        int jrc = room_engine_->join_room(rid, player_ids[i],
+            /*password=*/std::string{},
+            [this, rid, remaining, failed, players_copy, fail_room](int jec) {
+                if (*failed) {
+                    return;
+                }
+                if (jec != err_code::Success) {
+                    fail_room(jec);
+                    return;
+                }
+                if (*remaining > 0) {
+                    --(*remaining);
+                }
+                if (*remaining == 0) {
+                    LOG_INFO("match")
+                        << "form_room: matchmade room " << rid << " seated "
+                        << players_copy->size()
+                        << " players (auto-start)";
+                }
+            });
         if (jrc != err_code::Success) {
-            LOG_WARN("match") << "form_room: join_room failed rc=" << jrc
-                              << " for player " << player_ids[i]
-                              << " in room " << out_room_id
-                              << "; dissolving matchmade room";
-            // Dissolve the partially-created room and notify all matched
-            // players of failure (section 2.5: "直接解散该房间并通知所有匹配
-            // 成功玩家匹配失败，避免产生无效空房间").
-            room_engine_->dismiss_room(out_room_id);
-            for (int pid : player_ids) {
-                dispatch_on_match_canceled(pid, /*reason=*/4);
-            }
+            fail_room(jrc);
             return false;
         }
     }
-    LOG_INFO("match") << "form_room: matchmade room " << out_room_id
+    // Problem 8: log "seat requests issued" instead of claiming the room was
+    // already formed; the final seating result is logged from the callbacks.
+    LOG_INFO("match") << "form_room: matchmade room " << rid
                       << " created for " << player_ids.size()
-                      << " players (auto-start)";
+                      << " players (seat requests issued, auto-start)";
     return true;
 }
 

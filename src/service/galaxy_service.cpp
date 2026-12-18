@@ -54,6 +54,7 @@
 #include "utils/cron_parser.hpp"
 #include "utils/crypto_utils.hpp"
 #include "utils/hook_timer.hpp"
+#include "utils/platform/platform.hpp"  // steady_now_ms (problem 4)
 #include "http_client.hpp"
 #include "leaderboard_engine.hpp"
 #include "match_engine.hpp"
@@ -89,6 +90,15 @@ int64_t currentServerTimeMs() noexcept {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::system_clock::now().time_since_epoch())
         .count();
+}
+
+// Problem 4 (same rule as TournamentEngine): a wall-clock cron target is
+// converted into a monotonic steady deadline once; the timer wait is measured
+// on steady_clock instead of using a system_clock difference directly.
+int64_t steady_deadline_from_wall_ms(int64_t target_wall_ms,
+                                     int64_t wall_now_ms) noexcept {
+    return galaxy::core::platform::steady_now_ms() +
+           (target_wall_ms - wall_now_ms);
 }
 
 // Convert StorageEngine's internal StorageObject (galaxy::core::storage::
@@ -131,27 +141,34 @@ void GalaxyServiceImpl::setCurrentContext(const RuntimeContext& ctx) {
     // IGalaxyService methods invoked from a global-strand hook (e.g.
     // business message handlers) know the caller is on the global strand.
     // Room-strand hooks set this via CallerStrandScope in RoomEngine.
+    // Problem 15: identity (player_id/session_id) is NOT written here — it
+    // is installed by the RAII CallerStrandScope at dispatch entry and
+    // restored on exit, so no stale identity can survive a dispatch.
     auto& csi = core::detail::caller_strand_info();
     csi.room_id = ctx.roomId;
     csi.on_room_strand = false;
 }
 
 int GalaxyServiceImpl::currentCallerPlayerId() const {
-    return current_context_.playerId;
+    // Problem 15: read the thread-local caller identity (RAII-scoped around
+    // message dispatch), never a strand-global residual.
+    return core::detail::caller_strand_info().player_id;
 }
 
 void GalaxyServiceImpl::deliverToPlayer(int playerId,
                                         const std::vector<uint8_t>& data) {
+    // Share one buffer copy across all sessions of this player.
+    deliverBufferToPlayer(
+        playerId, std::make_shared<std::vector<uint8_t>>(data));
+}
+
+void GalaxyServiceImpl::deliverBufferToPlayer(
+    int playerId, const std::shared_ptr<std::vector<uint8_t>>& buf) {
     // Global strand only. find_sessions_by_player returns all live sessions
-    // for the player (typically one under single-end-login). Each Session::send
-    // is thread-safe (locks weak_ptr, posts to IO strand).
+    // for the player (O(1) index lookup, typically one under single-end-
+    // login). Each Session::send is thread-safe (locks weak_ptr, posts to IO
+    // strand). No per-recipient buffer copy (problem 11).
     auto sessions = deps_.session_manager.find_sessions_by_player(playerId);
-    if (sessions.empty()) {
-        return;
-    }
-    // Session::send takes shared_ptr<vector<uint8_t>>; share one buffer across
-    // all sessions of this player (the data is read-only after construction).
-    auto buf = std::make_shared<std::vector<uint8_t>>(data);
     for (auto& s : sessions) {
         if (!s) continue;
         if (s->phase() == core::net::Session::Phase::kClosed) continue;
@@ -176,7 +193,7 @@ void GalaxyServiceImpl::broadcastRoom(int roomId,
     }
     auto buf = std::make_shared<std::vector<uint8_t>>(data);
     for (int pid : players) {
-        deliverToPlayer(pid, *buf);
+        deliverBufferToPlayer(pid, buf);
     }
 }
 
@@ -191,7 +208,7 @@ void GalaxyServiceImpl::broadcastRoom(int roomId, int excludePlayerId,
     auto buf = std::make_shared<std::vector<uint8_t>>(data);
     for (int pid : players) {
         if (pid == excludePlayerId) continue;
-        deliverToPlayer(pid, *buf);
+        deliverBufferToPlayer(pid, buf);
     }
 }
 
@@ -203,7 +220,7 @@ void GalaxyServiceImpl::broadcastRoom(int roomId,
     (void)roomId;
     auto buf = std::make_shared<std::vector<uint8_t>>(data);
     for (int pid : playerIds) {
-        deliverToPlayer(pid, *buf);
+        deliverBufferToPlayer(pid, buf);
     }
 }
 
@@ -220,7 +237,7 @@ void GalaxyServiceImpl::broadcastGlobal(const std::vector<uint8_t>& data) {
     }
     auto buf = std::make_shared<std::vector<uint8_t>>(data);
     for (int pid : players) {
-        deliverToPlayer(pid, *buf);
+        deliverBufferToPlayer(pid, buf);
     }
 }
 
@@ -260,6 +277,13 @@ uint64_t GalaxyServiceImpl::startTimer(int roomId, int ms, bool repeat) {
                 if (!lock) {
                     return;  // service destroyed; drop silently
                 }
+                // Problem 15: timer callbacks do not pass through
+                // dispatch_business_message; install the scope here so the
+                // caller identity is the system context (0/0). Room-bound
+                // timers keep room_id + on_room_strand=true for httpRequest
+                // strand affinity, only the identity fields are cleared.
+                core::detail::CallerStrandScope scope(
+                    roomId > 0 ? roomId : 0, roomId > 0, 0, 0);
                 if (host_ == nullptr) {
                     LOG_DEBUG(kLogTag) << "onTimer (no host): timer="
                                        << timerId << " creator=" << creator
@@ -308,8 +332,22 @@ uint64_t GalaxyServiceImpl::scheduleCronJob(const std::string& cronExpr) {
                           << cronExpr << "'";
         return 0;
     }
-    int delayMs = static_cast<int>(nextMs - nowMs);
-    if (delayMs < 0) delayMs = 0;
+    // Problem 3/4: 64-bit delay (legal annual cron delays must not be
+    // truncated to 32-bit), measured from a monotonic steady deadline derived
+    // from the wall-clock cron target. A negative delay is defensive-only
+    // (get_next_cron_time returns a time strictly after now); log WARNING and
+    // abort the chain instead of clamping to 0 (which caused an immediate-
+    // fire storm).
+    const int64_t deadlineMs =
+        steady_deadline_from_wall_ms(nextMs, nowMs);
+    const int64_t delayMs =
+        deadlineMs - galaxy::core::platform::steady_now_ms();
+    if (delayMs < 0) {
+        LOG_WARN(kLogTag) << "scheduleCronJob: negative delay " << delayMs
+                          << "ms for cron '" << cronExpr
+                          << "', aborting";
+        return 0;
+    }
 
     // Cron state: tracks the cancelled flag and the current arm's timer id so
     // that cancelCronJob can cancel the *live* arm (not the expired first
@@ -338,6 +376,9 @@ uint64_t GalaxyServiceImpl::scheduleCronJob(const std::string& cronExpr) {
                 if (!lock) {
                     return;  // service destroyed; drop silently
                 }
+                // Problem 15: cron runs in the system context (identity 0/0)
+                // on the global strand.
+                core::detail::CallerStrandScope scope(0, false, 0, 0);
                 if (host_ == nullptr) {
                     LOG_DEBUG(kLogTag) << "onCronJob (no host): job=" << jobId;
                     return;
@@ -370,8 +411,18 @@ uint64_t GalaxyServiceImpl::scheduleCronJob(const std::string& cronExpr) {
                               << *exprHolder << "'";
             return;
         }
-        int delay = static_cast<int>(next - now);
-        if (delay < 0) delay = 0;
+        // Problem 3/4: 64-bit delay measured from a steady deadline derived
+        // from the wall-clock cron target; negative delay logs WARNING and
+        // stops the chain rather than clamping to 0.
+        const int64_t deadline =
+            steady_deadline_from_wall_ms(next, now);
+        const int64_t delay =
+            deadline - galaxy::core::platform::steady_now_ms();
+        if (delay < 0) {
+            LOG_WARN(kLogTag) << "cron job stopped: negative delay " << delay
+                              << "ms for '" << *exprHolder << "'";
+            return;
+        }
         std::uint64_t newArmId = timer_scheduler->startTimer(
             -1, delay, false, *arm);
         state->current_arm_id.store(newArmId, std::memory_order_release);
@@ -435,12 +486,21 @@ int GalaxyServiceImpl::startGame(int playerId) {
 }
 
 void GalaxyServiceImpl::kickPlayerFromRoom(int roomId, int playerId, int reason) {
-    // kickerId comes from the current RuntimeContext (section 6.2:
-    // "kickerId is taken from RuntimeContext.playerId"). RoomEngine::kick
-    // requires the owner; if the caller is not the owner, RoomEngine returns
-    // an error code which we log as a void-API no-op (section 6.1).
+    // kickerId comes from the current caller identity (section 6.2: "kickerId
+    // is taken from RuntimeContext.playerId"). RoomEngine::kick requires the
+    // owner; if the caller is not the owner, RoomEngine returns an error code
+    // which we log as a void-API no-op (section 6.1).
     int kicker = currentCallerPlayerId();
-    (void)roomId;  // RoomEngine::kick resolves the room via the target's mapping.
+    // Problem 15: no longer discard the caller-supplied roomId — validate it
+    // against the target's actual room. A mismatch is rejected with a
+    // WARNING instead of kicking a player in a different room.
+    const int actual_room = deps_.room.get_player_room_id(playerId);
+    if (roomId != actual_room) {
+        LOG_WARN(kLogTag) << "kickPlayerFromRoom: room=" << roomId
+                          << " does not match player=" << playerId
+                          << " current room=" << actual_room << " (rejected)";
+        return;
+    }
     int rc = deps_.room.kick(kicker, playerId, reason);
     if (rc != 0) {
         LOG_WARN(kLogTag) << "kickPlayerFromRoom: room=" << roomId
@@ -882,15 +942,23 @@ bool GalaxyServiceImpl::revokeSession(int playerId,
 void GalaxyServiceImpl::sendNotification(int playerId, int code,
                                          const std::string& content,
                                          bool persistent) {
-    deps_.notification.send_notification(playerId, code, content, persistent);
+    // Problem 18: in a player context (business handler / RPC) the sender is
+    // the caller playerId; system/cron/timer/room-strand contexts (0) map to
+    // the system sender -1.
+    const int caller = currentCallerPlayerId();
+    const int sender_id = (caller == 0) ? -1 : caller;
+    deps_.notification.send_notification(playerId, code, content, persistent,
+                                         sender_id);
 }
 
 void GalaxyServiceImpl::sendNotificationBatch(const std::vector<int>& playerIds,
                                               int code,
                                               const std::string& content,
                                               bool persistent) {
+    const int caller = currentCallerPlayerId();
+    const int sender_id = (caller == 0) ? -1 : caller;
     deps_.notification.send_notification_batch(playerIds, code, content,
-                                               persistent);
+                                               persistent, sender_id);
 }
 
 std::vector<Notification>
@@ -1353,7 +1421,7 @@ void GalaxyServiceImpl::register_rpc(const std::string& rpcId) {
 
 // ---- Message dispatch (section 6.3) ----
 
-void GalaxyServiceImpl::dispatch_business_message(
+bool GalaxyServiceImpl::dispatch_business_message(
     std::shared_ptr<core::net::Session> session,
     const core::net::Frame& frame) {
     // Runs on the global strand (Session::forward_business posts here).
@@ -1362,15 +1430,19 @@ void GalaxyServiceImpl::dispatch_business_message(
     // Build RuntimeContext from the session (section 6.5).
     RuntimeContext ctx = buildContextFromSession(*session);
 
+    // Problem 15: install the caller identity for the duration of this
+    // dispatch ONLY via RAII; restored to the previous (system) context on
+    // return. setCurrentContext no longer writes identity fields.
+    core::detail::CallerStrandScope identity_scope(0, false, ctx.playerId,
+                                                   ctx.sessionId);
+
     // RPC routing (section 6.3: msgId 0x0F00).
     if (msg_id == core::net::msg_id::RpcRequest) {
         ctx.executionMode = "rpc";
         setCurrentContext(ctx);
-        // touch_activity() must be called BEFORE std::move(session), otherwise
-        // the moved-from shared_ptr is null and this dereferences null (F-03).
-        session->touch_activity();  // section 4.5: refresh activity on dispatch
-        dispatch_rpc(std::move(session), frame, ctx);
-        return;
+        // Problem 6: activity refresh moved into dispatch_rpc after rpcId
+        // format + registration validation passes.
+        return dispatch_rpc(std::move(session), frame, ctx);
     }
 
     // Logout (0x0004): route to AccountEngine::logout for token teardown,
@@ -1386,11 +1458,11 @@ void GalaxyServiceImpl::dispatch_business_message(
             frame.payload.data(), frame.payload.size());
         if (!msg) {
             LOG_WARN(kLogTag) << "Logout protobuf parse failed, discarding";
-            return;  // no touch_activity() — invalid message
+            return false;  // no touch_activity() — invalid message
         }
         session->touch_activity();  // section 4.5: validated, refresh activity
         deps_.account.logout(std::move(session));
-        return;
+        return true;
     }
 
     // Framework account messages (0x0010-0x0016): login / register /
@@ -1399,38 +1471,30 @@ void GalaxyServiceImpl::dispatch_business_message(
     // routed internally by the framework, NOT by the game-logic handler
     // registry (which only covers 0x1000+).
     if (msg_id >= 0x0010 && msg_id <= 0x0016) {
-        dispatch_account_message(std::move(session), frame);
-        // touch_activity() is called inside dispatch_account_message after
-        // protobuf validation succeeds (section 4.5).
-        return;
+        // Problem 6: touch_activity() is called inside after protobuf
+        // validation succeeds; returns whether the message was valid.
+        return dispatch_account_message(std::move(session), frame);
     }
 
     // Framework room messages (0x0020-0x002B): CreateRoom / JoinRoom /
     // QuickJoin / LeaveRoom / SetReady / RoomList (section 2.2 / 6.3).
     if (msg_id >= core::net::msg_id::CreateRoom &&
         msg_id <= core::net::msg_id::RoomListResp) {
-        dispatch_room_message(std::move(session), frame);
-        // touch_activity() is called inside dispatch_room_message after
-        // protobuf validation succeeds (section 4.5).
-        return;
+        return dispatch_room_message(std::move(session), frame);
     }
 
     // Framework chat messages (0x0040-0x0046): JoinChannel / LeaveChannel /
     // SendChannelMessage / GetChannelHistory (section 2.4 / 6.3).
     if (msg_id >= core::net::msg_id::JoinChannel &&
         msg_id <= core::net::msg_id::GetChannelHistory) {
-        dispatch_chat_message(std::move(session), frame);
-        // touch_activity() is called inside dispatch_chat_message after
-        // protobuf validation succeeds (section 4.5).
-        return;
+        return dispatch_chat_message(std::move(session), frame);
     }
 
     // Framework match messages (0x0060-0x0063): MatchEnqueue / MatchCancel
     // (section 2.4 / 6.3).
     if (msg_id >= core::net::msg_id::MatchEnqueue &&
         msg_id <= core::net::msg_id::MatchCancelResp) {
-        dispatch_match_message(std::move(session), frame);
-        return;
+        return dispatch_match_message(std::move(session), frame);
     }
 
     // Other framework business messages (0x0016-0x0FFF): not yet implemented.
@@ -1440,7 +1504,7 @@ void GalaxyServiceImpl::dispatch_business_message(
         LOG_WARN(kLogTag) << "framework business msg 0x" << std::hex
                           << static_cast<int>(msg_id)
                           << " not yet routed";
-        return;  // no touch_activity() — unregistered message
+        return false;  // no touch_activity() — unregistered message
     }
 
     // Game-logic messages (0x1000-0xFFFF): dispatch to registered handler.
@@ -1448,14 +1512,14 @@ void GalaxyServiceImpl::dispatch_business_message(
         ctx.executionMode = "before";
         setCurrentContext(ctx);
         session->touch_activity();  // raw bytes (§4.3): refresh on dispatch
-        dispatch_game_logic(std::move(session), frame, ctx);
-        return;
+        return dispatch_game_logic(std::move(session), frame, ctx);
     }
 
     // Should not reach here (Session's phase whitelist already filters).
     LOG_WARN(kLogTag) << "unexpected msg 0x" << std::hex
                       << static_cast<int>(msg_id)
                       << " in dispatch, discarding";
+    return false;
 }
 
 RuntimeContext GalaxyServiceImpl::buildContextFromSession(
@@ -1476,7 +1540,7 @@ RuntimeContext GalaxyServiceImpl::buildContextFromSession(
     return ctx;
 }
 
-void GalaxyServiceImpl::dispatch_game_logic(
+bool GalaxyServiceImpl::dispatch_game_logic(
     std::shared_ptr<core::net::Session> session,
     const core::net::Frame& frame,
     const RuntimeContext& ctx) {
@@ -1501,7 +1565,7 @@ void GalaxyServiceImpl::dispatch_game_logic(
         if (modified.empty()) {
             // Intercepted (section 6.3: return empty -> error code 3).
             sendInterceptResponse(session, msg_id);
-            return;
+            return true;
         }
         effective_data = std::move(modified);
     }
@@ -1513,7 +1577,7 @@ void GalaxyServiceImpl::dispatch_game_logic(
         // messages will be discarded and a warning logged").
         LOG_WARN(kLogTag) << "no handler registered for msg 0x" << std::hex
                           << static_cast<int>(msg_id) << ", discarding";
-        return;
+        return true;
     }
 
     // ---- Handler call ----
@@ -1524,12 +1588,12 @@ void GalaxyServiceImpl::dispatch_game_logic(
         LOG_ERROR(kLogTag) << "handler for msg 0x" << std::hex
                            << static_cast<int>(msg_id)
                            << " threw exception: " << e.what();
-        return;
+        return true;
     } catch (...) {
         LOG_ERROR(kLogTag) << "handler for msg 0x" << std::hex
                            << static_cast<int>(msg_id)
                            << " threw non-std exception";
-        return;
+        return true;
     }
 
     // ---- Send response (if non-empty) ----
@@ -1563,9 +1627,10 @@ void GalaxyServiceImpl::dispatch_game_logic(
                                                     resp_copy);
                           });
     }
+    return true;
 }
 
-void GalaxyServiceImpl::dispatch_rpc(
+bool GalaxyServiceImpl::dispatch_rpc(
     std::shared_ptr<core::net::Session> session,
     const core::net::Frame& frame,
     const RuntimeContext& ctx) {
@@ -1575,7 +1640,7 @@ void GalaxyServiceImpl::dispatch_rpc(
         LOG_WARN(kLogTag) << "RPC request from session "
                           << session->session_id()
                           << " has empty payload, discarding";
-        return;
+        return false;
     }
     const uint8_t rpc_id_len = frame.payload[0];
     if (rpc_id_len == 0 || rpc_id_len > kMaxRpcIdLength) {
@@ -1583,13 +1648,13 @@ void GalaxyServiceImpl::dispatch_rpc(
                           << session->session_id()
                           << " has invalid rpcId length "
                           << static_cast<int>(rpc_id_len) << ", discarding";
-        return;
+        return false;
     }
     if (frame.payload.size() < static_cast<size_t>(1 + rpc_id_len)) {
         LOG_WARN(kLogTag) << "RPC request from session "
                           << session->session_id()
                           << " payload too short for rpcId, discarding";
-        return;
+        return false;
     }
     std::string rpc_id(frame.payload.begin() + 1,
                        frame.payload.begin() + 1 + rpc_id_len);
@@ -1601,8 +1666,12 @@ void GalaxyServiceImpl::dispatch_rpc(
         LOG_WARN(kLogTag) << "RPC request with unregistered rpcId '"
                           << rpc_id << "' from session "
                           << session->session_id() << ", discarding";
-        return;
+        return false;
     }
+
+    // Problem 6: the RPC is legal and validated; refresh activity / token
+    // sliding window here (not at the caller before validation).
+    session->touch_activity();
 
     // Call onRpcRequest hook (section 6.2 / section 6.3).
     std::vector<uint8_t> response;
@@ -1614,15 +1683,15 @@ void GalaxyServiceImpl::dispatch_rpc(
         } catch (const std::exception& e) {
             LOG_ERROR(kLogTag) << "onRpcRequest for rpcId '" << rpc_id
                                << "' threw exception: " << e.what();
-            return;
+            return true;
         } catch (...) {
             LOG_ERROR(kLogTag) << "onRpcRequest for rpcId '" << rpc_id
                                << "' threw non-std exception";
-            return;
+            return true;
         }
     } else {
         LOG_WARN(kLogTag) << "RPC request but no host set, discarding";
-        return;
+        return true;
     }
 
     // Response max 1MB (section 6.3: "RPC response max 1MB"). An oversized
@@ -1634,14 +1703,14 @@ void GalaxyServiceImpl::dispatch_rpc(
         LOG_ERROR(kLogTag) << "RPC response for rpcId '" << rpc_id
                            << "' exceeds 1MB (" << response.size()
                            << " bytes), discarding (no response sent)";
-        return;
+        return true;
     }
 
     // Empty response means "no response" (section 6.2: onRpcRequest returns
     // empty vector for "no response"). Mirrors dispatch_game_logic's handling
     // of empty handler returns.
     if (response.empty()) {
-        return;
+        return true;
     }
 
     // Build response payload: [1 byte rpcId length][rpcId][response data].
@@ -1656,9 +1725,10 @@ void GalaxyServiceImpl::dispatch_rpc(
 
     // Send response frame with msgId 0x0F00.
     sendFrameToSession(session, core::net::msg_id::RpcRequest, response_payload);
+    return true;
 }
 
-void GalaxyServiceImpl::dispatch_account_message(
+bool GalaxyServiceImpl::dispatch_account_message(
     std::shared_ptr<core::net::Session> session,
     const core::net::Frame& frame) {
     // Runs on the global strand (Session::forward_business posts here).
@@ -1676,7 +1746,7 @@ void GalaxyServiceImpl::dispatch_account_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "LoginRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             deps_.account.login_email(
@@ -1693,14 +1763,14 @@ void GalaxyServiceImpl::dispatch_account_message(
                     auto data = core::net::MessageFactory::serialize(resp);
                     sendFrameToSession(session, core::net::msg_id::Login, data);
                 });
-            return;
+            return true;
         }
         case core::net::msg_id::Register: {
             galaxy::framework::RegisterRequest req;
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "RegisterRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             // register_account uses ResultCallback (err + player_id only, no
@@ -1717,14 +1787,14 @@ void GalaxyServiceImpl::dispatch_account_message(
                     auto data = core::net::MessageFactory::serialize(resp);
                     sendFrameToSession(session, core::net::msg_id::Register, data);
                 });
-            return;
+            return true;
         }
         case core::net::msg_id::Reconnect: {
             galaxy::framework::ReconnectRequest req;
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "ReconnectRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             // reconnect uses ResultCallback (err + player_id only, no tokens).
@@ -1739,14 +1809,14 @@ void GalaxyServiceImpl::dispatch_account_message(
                     auto data = core::net::MessageFactory::serialize(resp);
                     sendFrameToSession(session, core::net::msg_id::Reconnect, data);
                 });
-            return;
+            return true;
         }
         case core::net::msg_id::RefreshToken: {
             galaxy::framework::RefreshTokenRequest req;
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "RefreshTokenRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             deps_.account.refresh_token(
@@ -1763,14 +1833,14 @@ void GalaxyServiceImpl::dispatch_account_message(
                     auto data = core::net::MessageFactory::serialize(resp);
                     sendFrameToSession(session, core::net::msg_id::RefreshToken, data);
                 });
-            return;
+            return true;
         }
         case core::net::msg_id::DeviceAuth: {
             galaxy::framework::DeviceAuthRequest req;
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "DeviceAuthRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             deps_.account.login_device(
@@ -1787,14 +1857,14 @@ void GalaxyServiceImpl::dispatch_account_message(
                     auto data = core::net::MessageFactory::serialize(resp);
                     sendFrameToSession(session, core::net::msg_id::DeviceAuth, data);
                 });
-            return;
+            return true;
         }
         case core::net::msg_id::CustomAuth: {
             galaxy::framework::CustomAuthRequest req;
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "CustomAuthRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             deps_.account.login_custom(
@@ -1811,7 +1881,7 @@ void GalaxyServiceImpl::dispatch_account_message(
                     auto data = core::net::MessageFactory::serialize(resp);
                     sendFrameToSession(session, core::net::msg_id::CustomAuth, data);
                 });
-            return;
+            return true;
         }
         // Change password (0x0016, section 2.1). The session must already be
         // bound: the player is identified from the session, never from the
@@ -1822,7 +1892,7 @@ void GalaxyServiceImpl::dispatch_account_message(
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "ChangePasswordRequest parse failed, "
                                      "discarding";
-                return;
+                return false;
             }
             const int bound_pid = session->player_id();
             if (bound_pid <= 0) {
@@ -1831,7 +1901,7 @@ void GalaxyServiceImpl::dispatch_account_message(
                                   << session->session_id() << ", closing";
                 session->close(core::net::Session::DisconnectReason::
                                    kProtocolViolation);
-                return;
+                return false;  // illegal context: do not refresh activity (problem 6)
             }
             session->touch_activity();  // section 4.5: validated, refresh
             deps_.account.change_password_authenticated(
@@ -1852,25 +1922,27 @@ void GalaxyServiceImpl::dispatch_account_message(
                     // and every connection closed by the engine, so the
                     // client must re-login with the new password.
                 });
-            return;
+            return true;
         }
         default:
             // Should not reach here (dispatch_business_message pre-filters
-            // 0x0010-0x0016). Defensive: discard.
+            // 0x0010-0x0016). Defensive: discard and report invalid so the
+            // discarded message does not refresh activity (problem 6).
             LOG_WARN(kLogTag) << "unhandled account msg 0x" << std::hex
                               << static_cast<int>(msg_id);
-            return;
+            return false;
     }
 }
 
-void GalaxyServiceImpl::dispatch_room_message(
+bool GalaxyServiceImpl::dispatch_room_message(
     std::shared_ptr<core::net::Session> session,
     const core::net::Frame& frame) {
     // Runs on the global strand (Session::forward_business posts here).
     // Section 2.2 / 6.3: framework room messages are routed internally by the
-    // framework, not by the game-logic handler registry. Each message has a
-    // paired request/response protobuf; RoomEngine methods are synchronous
-    // (return err_code immediately), so the response is built and sent inline.
+    // framework, not by the game-logic handler registry. Most RoomEngine
+    // methods are synchronous; JoinRoom / QuickJoin perform a second check on
+    // the room strand and report the final result via a completion callback
+    // (problem 8), so their responses are sent from that callback.
     const uint16_t msg_id = frame.msg_id;
     const int player_id = session->player_id();
 
@@ -1881,7 +1953,7 @@ void GalaxyServiceImpl::dispatch_room_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "CreateRoomRequest parse failed, discarding";
-                return;  // no touch_activity() — invalid message
+                return false;  // no touch_activity() — invalid message
             }
             session->touch_activity();  // section 4.5: validated, refresh
             // protobuf bytes -> std::vector<uint8_t> (create_room signature).
@@ -1900,7 +1972,7 @@ void GalaxyServiceImpl::dispatch_room_message(
             }
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(session, core::net::msg_id::CreateRoomResp, data);
-            return;
+            return true;
         }
         // ---- JoinRoom (0x0022) ----
         case core::net::msg_id::JoinRoom: {
@@ -1908,16 +1980,30 @@ void GalaxyServiceImpl::dispatch_room_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "JoinRoomRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
+            // Problem 8: the response reflects the actual (room-strand) seat
+            // result via the completion callback; synchronous precondition
+            // failures (RoomNotFound / WrongPassword / hook intercept ...)
+            // still return immediately and are answered inline.
             int err = deps_.room.join_room(req.room_id(), player_id,
-                                           req.password());
-            galaxy::framework::JoinRoomResponse resp;
-            resp.set_error_code(err);
-            auto data = core::net::MessageFactory::serialize(resp);
-            sendFrameToSession(session, core::net::msg_id::JoinRoomResp, data);
-            return;
+                                           req.password(),
+                [this, session](int final_err) {
+                    galaxy::framework::JoinRoomResponse resp;
+                    resp.set_error_code(final_err);
+                    auto data = core::net::MessageFactory::serialize(resp);
+                    sendFrameToSession(session, core::net::msg_id::JoinRoomResp,
+                                       data);
+                });
+            if (err != core::net::err_code::Success) {
+                galaxy::framework::JoinRoomResponse resp;
+                resp.set_error_code(err);
+                auto data = core::net::MessageFactory::serialize(resp);
+                sendFrameToSession(session, core::net::msg_id::JoinRoomResp,
+                                   data);
+            }
+            return true;
         }
         // ---- QuickJoin (0x0024) ----
         case core::net::msg_id::QuickJoin: {
@@ -1925,20 +2011,32 @@ void GalaxyServiceImpl::dispatch_room_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "QuickJoinRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             int out_room_id = 0;
+            // Problem 8: callback carries err_code and room_id BY VALUE (the
+            // old local out_room_id reference must not be captured).
             int err = deps_.room.quick_join(req.category(), player_id,
-                                            out_room_id);
-            galaxy::framework::QuickJoinResponse resp;
-            resp.set_error_code(err);
-            if (err == core::net::err_code::Success) {
-                resp.set_room_id(out_room_id);
+                                            out_room_id,
+                [this, session](int final_err, int room_id) {
+                    galaxy::framework::QuickJoinResponse resp;
+                    resp.set_error_code(final_err);
+                    if (final_err == core::net::err_code::Success) {
+                        resp.set_room_id(room_id);
+                    }
+                    auto data = core::net::MessageFactory::serialize(resp);
+                    sendFrameToSession(session, core::net::msg_id::QuickJoinResp,
+                                       data);
+                });
+            if (err != core::net::err_code::Success) {
+                galaxy::framework::QuickJoinResponse resp;
+                resp.set_error_code(err);
+                auto data = core::net::MessageFactory::serialize(resp);
+                sendFrameToSession(session, core::net::msg_id::QuickJoinResp,
+                                   data);
             }
-            auto data = core::net::MessageFactory::serialize(resp);
-            sendFrameToSession(session, core::net::msg_id::QuickJoinResp, data);
-            return;
+            return true;
         }
         // ---- LeaveRoom (0x0026) ----
         case core::net::msg_id::LeaveRoom: {
@@ -1946,7 +2044,7 @@ void GalaxyServiceImpl::dispatch_room_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "LeaveRoomRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             int err = deps_.room.leave_room(player_id);
@@ -1954,7 +2052,7 @@ void GalaxyServiceImpl::dispatch_room_message(
             resp.set_error_code(err);
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(session, core::net::msg_id::LeaveRoomResp, data);
-            return;
+            return true;
         }
         // ---- SetReady (0x0028) ----
         case core::net::msg_id::SetReady: {
@@ -1962,7 +2060,7 @@ void GalaxyServiceImpl::dispatch_room_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "SetReadyRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             int err = deps_.room.set_ready(player_id, req.ready());
@@ -1970,7 +2068,7 @@ void GalaxyServiceImpl::dispatch_room_message(
             resp.set_error_code(err);
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(session, core::net::msg_id::SetReadyResp, data);
-            return;
+            return true;
         }
         // ---- RoomList (0x002A) ----
         case core::net::msg_id::RoomList: {
@@ -1978,7 +2076,7 @@ void GalaxyServiceImpl::dispatch_room_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "RoomListRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             auto rooms = deps_.room.get_room_list(
@@ -1997,18 +2095,18 @@ void GalaxyServiceImpl::dispatch_room_message(
             }
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(session, core::net::msg_id::RoomListResp, data);
-            return;
+            return true;
         }
         default:
             // Should not reach here (dispatch_business_message pre-filters
             // 0x0020-0x002B). Defensive: discard.
             LOG_WARN(kLogTag) << "unhandled room msg 0x" << std::hex
                               << static_cast<int>(msg_id);
-            return;
+            return false;
     }
 }
 
-void GalaxyServiceImpl::dispatch_match_message(
+bool GalaxyServiceImpl::dispatch_match_message(
     std::shared_ptr<core::net::Session> session,
     const core::net::Frame& frame) {
     // Runs on the global strand (Session::forward_business posts here).
@@ -2027,7 +2125,7 @@ void GalaxyServiceImpl::dispatch_match_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "MatchEnqueueRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             // protobuf bytes -> std::vector<uint8_t> (enqueue signature).
@@ -2040,7 +2138,7 @@ void GalaxyServiceImpl::dispatch_match_message(
             resp.set_error_code(err);
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(session, core::net::msg_id::MatchEnqueueResp, data);
-            return;
+            return true;
         }
         // ---- MatchCancel (0x0062) ----
         case core::net::msg_id::MatchCancel: {
@@ -2048,7 +2146,7 @@ void GalaxyServiceImpl::dispatch_match_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "MatchCancelRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             deps_.match.cancel(player_id);  // void; triggers onMatchCanceled
@@ -2056,18 +2154,19 @@ void GalaxyServiceImpl::dispatch_match_message(
             resp.set_error_code(core::net::err_code::Success);
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(session, core::net::msg_id::MatchCancelResp, data);
-            return;
+            return true;
         }
         default:
             // Should not reach here (dispatch_business_message pre-filters
-            // 0x0060-0x0063). Defensive: discard.
+            // 0x0060-0x0063). Defensive: discard and report invalid so the
+            // discarded message does not refresh activity (problem 6).
             LOG_WARN(kLogTag) << "unhandled match msg 0x" << std::hex
                               << static_cast<int>(msg_id);
-            return;
+            return false;
     }
 }
 
-void GalaxyServiceImpl::dispatch_chat_message(
+bool GalaxyServiceImpl::dispatch_chat_message(
     std::shared_ptr<core::net::Session> session,
     const core::net::Frame& frame) {
     // Runs on the global strand (Session::forward_business posts here).
@@ -2084,7 +2183,7 @@ void GalaxyServiceImpl::dispatch_chat_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "JoinChannelRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             int err = deps_.chat.join_channel(player_id, req.channel_id());
@@ -2092,7 +2191,7 @@ void GalaxyServiceImpl::dispatch_chat_message(
             resp.set_error_code(err);
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(session, core::net::msg_id::JoinChannelResp, data);
-            return;
+            return true;
         }
         // ---- LeaveChannel (0x0042) ----
         case core::net::msg_id::LeaveChannel: {
@@ -2100,7 +2199,7 @@ void GalaxyServiceImpl::dispatch_chat_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "LeaveChannelRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             int err = deps_.chat.leave_channel(player_id, req.channel_id());
@@ -2108,7 +2207,7 @@ void GalaxyServiceImpl::dispatch_chat_message(
             resp.set_error_code(err);
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(session, core::net::msg_id::LeaveChannelResp, data);
-            return;
+            return true;
         }
         // ---- SendChannelMessage (0x0044) ----
         case core::net::msg_id::SendChannelMessage: {
@@ -2116,7 +2215,7 @@ void GalaxyServiceImpl::dispatch_chat_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "SendChannelMessageRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             int err = deps_.chat.send_channel_message(
@@ -2126,7 +2225,7 @@ void GalaxyServiceImpl::dispatch_chat_message(
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(
                 session, core::net::msg_id::SendChannelMessageResp, data);
-            return;
+            return true;
         }
         // ---- GetChannelHistory (0x0046) ----
         case core::net::msg_id::GetChannelHistory: {
@@ -2134,7 +2233,7 @@ void GalaxyServiceImpl::dispatch_chat_message(
             if (!req.ParseFromArray(frame.payload.data(),
                                     static_cast<int>(frame.payload.size()))) {
                 LOG_WARN(kLogTag) << "GetChannelHistoryRequest parse failed, discarding";
-                return;
+                return false;
             }
             session->touch_activity();  // section 4.5: validated, refresh
             auto messages = deps_.chat.get_channel_history(
@@ -2152,14 +2251,15 @@ void GalaxyServiceImpl::dispatch_chat_message(
             auto data = core::net::MessageFactory::serialize(resp);
             sendFrameToSession(
                 session, core::net::msg_id::GetChannelHistoryResp, data);
-            return;
+            return true;
         }
         default:
             // Should not reach here (dispatch_business_message pre-filters
-            // 0x0040-0x0046). Defensive: discard.
+            // 0x0040-0x0046). Defensive: discard and report invalid so the
+            // discarded message does not refresh activity (problem 6).
             LOG_WARN(kLogTag) << "unhandled chat msg 0x" << std::hex
                               << static_cast<int>(msg_id);
-            return;
+            return false;
     }
 }
 

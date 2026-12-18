@@ -179,16 +179,42 @@ SYMBOL_TOOL_KIND = None
 _LAST_TOOL = [None]
 
 
+def _msys2_prefixes():
+    """MSYS2-style toolchain roots.
+
+    Native Windows Python does not translate POSIX paths such as "/ucrt64",
+    so also probe the usual install roots (and MSYSTEM_PREFIX when set).
+    """
+    roots = []
+    envp = os.environ.get("MSYSTEM_PREFIX", "").strip()
+    if envp:
+        roots.append(envp.replace("\\", "/"))
+    for drive in ("C:", "D:"):
+        for base in ("msys64", "msys2"):
+            for sub in ("ucrt64", "mingw64", "clang64", "mingw32"):
+                roots.append(f"{drive}/{base}/{sub}")
+    for sub in ("ucrt64", "mingw64", "clang64", "mingw32"):
+        roots.append("/" + sub)
+    return roots
+
+
 def _candidate_tools():
     """Ordered list of candidate symbol-dump commands."""
     cands = []
     override = os.environ.get("GALAXY_NM", "").strip()
     if override:
         cands.append((override, "nm"))
-    # mingw-w64 / clang toolchains first: their nm handles PE images.
-    for prefix in ("/ucrt64", "/mingw64", "/clang64", "/mingw32"):
+    override_obj = os.environ.get("GALAXY_OBJDUMP", "").strip()
+    if override_obj:
+        cands.append((override_obj, "objdump"))
+    # mingw-w64 / clang toolchains first: their nm/objdump handle PE images.
+    seen = set()
+    for prefix in _msys2_prefixes():
         for name, kind in (("nm.exe", "nm"), ("objdump.exe", "objdump")):
             p = prefix + "/bin/" + name
+            if p in seen:
+                continue
+            seen.add(p)
             if os.path.isfile(p):
                 cands.append((p, kind))
     for name in ("nm", "nm.exe", "llvm-nm", "llvm-nm.exe"):
@@ -237,18 +263,73 @@ def _probe_tool(cmd, kind, binary):
     return symbols, None
 
 
+def _is_pe_image(binary):
+    try:
+        with open(binary, "rb") as f:
+            return f.read(2) == b"MZ"
+    except OSError:
+        return False
+
+
+def _pe_export_symbols(binary):
+    """Parse the PE export table with objdump -p.
+
+    MinGW ld's PE output has no ELF-style dynamic symbol table: `nm -D` on a
+    .exe/.dll prints "no symbols", and plain `nm` lists every statically linked
+    symbol (local + global), which is NOT what the loader sees. The loader
+    (and E-21's "exported symbols" contract) is the PE export directory, which
+    objdump -p renders as the `[Ordinal/Name Pointer] Table`.
+
+    Returns (symbols, err):
+      (set, None)  -- PE parsed; set may legitimately be empty (no exports)
+      (None, err)  -- no objdump available or none could parse the PE
+    """
+    tried = []
+    for cmd, kind in _candidate_tools():
+        if kind != "objdump":
+            continue
+        rc, out, err = run_cmd([cmd, "-p", binary])
+        if rc != 0 or "file format pei" not in out.lower():
+            tried.append((err or out or "rc=%d" % rc).strip()[:100])
+            continue
+        symbols = set()
+        in_table = False
+        for line in out.splitlines():
+            if "[Ordinal/Name Pointer] Table" in line:
+                in_table = True
+                continue
+            if not in_table:
+                continue
+            m = re.match(
+                r"^\s*\[\s*\d+\]\s+\+base\[\s*\d+\]\s+[0-9a-fA-F]+\s+(\S+)\s*$",
+                line)
+            if m:
+                symbols.add(("T", m.group(1)))
+        return symbols, None
+    if not tried:
+        return None, "no objdump tool available"
+    return None, "no objdump could parse PE (%s)" % "; ".join(tried[:3])
+
+
 def get_defined_dynamic_symbols(binary):
-    """Dump defined symbols from `binary`. Returns (symbols, err).
+    """Dump exported/dynamic symbols from `binary`. Returns (symbols, err).
 
-    Probes every candidate tool against the real file and returns the first
-    result that actually contains symbols. Outcomes:
+    On PE images this is the PE export table (see _pe_export_symbols); on ELF
+    it is the dynamic symbol table via nm -D. Probes every candidate tool
+    against the real file. Outcomes:
 
-      (set, None)   -- inspected successfully
-      ({}, None)    -- read fine, genuinely empty
+      (set, None)   -- inspected successfully (set may be empty on PE)
+      ({}, None)    -- read fine, genuinely empty (ELF)
       (None, "tool-missing")      -- no candidate tool exists at all
       (None, "no tool could read ...") -- tools exist but none could parse it
     """
     _LAST_TOOL[0] = None
+    if (not binary.endswith((".a", ".lib"))) and _is_pe_image(binary):
+        symbols, err = _pe_export_symbols(binary)
+        if err is None:
+            _LAST_TOOL[0] = "objdump -p (PE export table)"
+            return symbols, None
+        # Fall through to the generic probing below for a clearer error.
     tried = []
     available = False
     for cmd, kind in _candidate_tools():
@@ -293,7 +374,16 @@ def test_e21_galaxy_server_exports():
         record("E-21.a", "FAIL", f"binary not found: {SERVER_BIN}")
         return
     symbols, err = get_defined_dynamic_symbols(SERVER_BIN)
-    if err is not None or not symbols:
+    if err is not None:
+        record("E-21.a", "SKIPPED", _skip_reason(err, SERVER_BIN))
+        return
+    if not symbols and _is_pe_image(SERVER_BIN):
+        # A standalone PE executable with an EMPTY export table is exactly
+        # the E-21.a goal (zero framework internals exported).
+        record("E-21.a", "PASS",
+               f"PE export table empty (0 exports) via {_LAST_TOOL[0]}")
+        return
+    if not symbols:
         record("E-21.a", "SKIPPED", _skip_reason(err, SERVER_BIN))
         return
     # Filter for T (text/code) symbols that belong to the galaxy namespace.
@@ -346,7 +436,14 @@ def test_e21_plugin_exports():
         record("E-21.b", "FAIL", f"plugin not found: {PLUGIN_SO}")
         return
     symbols, err = get_defined_dynamic_symbols(PLUGIN_SO)
-    if err is not None or not symbols:
+    if err is not None:
+        record("E-21.b", "SKIPPED", _skip_reason(err, PLUGIN_SO))
+        return
+    if not symbols and _is_pe_image(PLUGIN_SO):
+        record("E-21.b", "FAIL",
+               "PE plugin DLL export table empty: entry points missing")
+        return
+    if not symbols:
         record("E-21.b", "SKIPPED", _skip_reason(err, PLUGIN_SO))
         return
     t_syms = {n for t, n in symbols if t == "T"}

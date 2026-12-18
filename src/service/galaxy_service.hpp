@@ -18,18 +18,17 @@
 //     serialization) and HttpClient are the only components callable from any
 //     strand; GalaxyServiceImpl calls them directly.
 //
-// RuntimeContext bridge (section 6.5): several IGalaxyService APIs omit the
-// playerId parameter (joinChannel, leaveChannel, sendChannelMessage,
+// RuntimeContext bridge (section 6.5 / problem 15): several IGalaxyService APIs
+// omit the playerId parameter (joinChannel, leaveChannel, sendChannelMessage,
 // joinTournament, writeStorageObject, deleteStorageObject) and implicitly use
-// RuntimeContext.playerId. Since IGalaxyService methods do not receive ctx as
-// a parameter (ctx flows INTO hooks, not OUT of service calls), GalaxyServiceImpl
-// holds the "current caller context" as a member. The hook dispatcher (step 7
-// assembly) calls setCurrentContext() before invoking any IGameLogicHost hook;
-// the implicit-playerId APIs read it. The member is protected by the global
-// strand's serialisation (set and read only on the global strand). When no
-// context is set (e.g. server-internal calls), playerId==0 and the implicit-
-// playerId APIs log a WARNING and no-op (section 6.5: "calling them from a
-// timer/cron context (playerId==0) is an error").
+// the caller identity. The caller identity now lives in the thread-local
+// core::detail::CallerStrandInfo (player_id / session_id), installed by an
+// RAII CallerStrandScope at the dispatch_business_message entry point and
+// restored to 0 on exit; it never persists across dispatches. current_context_
+// is kept for the RuntimeContext bridge (roomId / executionMode / serverTime)
+// and is updated by setCurrentContext on the global strand. When no identity
+// is installed (timer/cron/console/system calls), playerId==0 and the
+// implicit-playerId APIs log a WARNING and no-op (section 6.5).
 //
 // GDPR aggregation (section 2.1 / deferred item 37): exportAccount and
 // deleteAccount aggregate leaderboard records across all boards. AccountEngine
@@ -177,14 +176,20 @@ public:
     //   * 0x0010-0x0FFF: framework business routing (Step 7 account/room
     //             engine wiring; logged WARNING until wired).
     //   * Unregistered: discard + WARNING (section 6.3).
-    void dispatch_business_message(
+    // Returns true iff the message was legal and passed validation (problem 6:
+    // activity / token sliding-window refresh only happens for valid
+    // messages). Installs a CallerStrandScope with the session identity for
+    // the duration of dispatch (problem 15), restored on return.
+    bool dispatch_business_message(
         std::shared_ptr<galaxy::core::net::Session> session,
         const galaxy::core::net::Frame& frame);
 
     // ---- RuntimeContext bridge (section 6.5) ----
     // Called by the hook dispatcher (step 7) on the global strand BEFORE
-    // invoking any IGameLogicHost hook. The implicit-playerId IGalaxyService
-    // APIs (joinChannel etc.) read currentContext().playerId.
+    // invoking any IGameLogicHost hook. Maintains current_context_ and the
+    // strand-affinity fields of CallerStrandInfo; caller identity (playerId /
+    // sessionId) is installed separately by callers via CallerStrandScope
+    // (problem 15), not by this method.
     void setCurrentContext(const RuntimeContext& ctx);
 
     // ---- IGalaxyService ----
@@ -329,6 +334,10 @@ private:
     // Helper: send raw bytes to a single player's sessions (find sessions,
     // then Session::send on each). Global strand only.
     void deliverToPlayer(int playerId, const std::vector<uint8_t>& data);
+    // Helper: send an already-built frame buffer shared across recipients
+    // (problem 11: no per-player copy). Global strand only.
+    void deliverBufferToPlayer(int playerId,
+                               const std::shared_ptr<std::vector<uint8_t>>& buf);
 
     // Helper: GDPR leaderboard aggregation — collects the player's scores across
     // all boards into a JSON array string (for exportAccount) and removes the
@@ -344,15 +353,18 @@ private:
         const galaxy::core::net::Session& session) const;
 
     // Dispatch a game-logic message (0x1000-0xFFFF): Before hook (sync) ->
-    // handler -> send response -> After hook (async).
-    void dispatch_game_logic(
+    // handler -> send response -> After hook (async). Returns true (raw bytes
+    // are always legal for game-logic range).
+    bool dispatch_game_logic(
         std::shared_ptr<galaxy::core::net::Session> session,
         const galaxy::core::net::Frame& frame,
         const RuntimeContext& ctx);
 
     // Dispatch an RPC request (0x0F00): parse rpcId + payload, validate
-    // registered, call onRpcRequest, send response (max 1MB).
-    void dispatch_rpc(
+    // registered, call onRpcRequest, send response (max 1MB). Returns true
+    // only after rpcId format + registration validation passes (problem 6:
+    // touch_activity happens inside after validation).
+    bool dispatch_rpc(
         std::shared_ptr<galaxy::core::net::Session> session,
         const galaxy::core::net::Frame& frame,
         const RuntimeContext& ctx);
@@ -363,22 +375,24 @@ private:
     // item 18). Runs on the global strand (Session::forward_business posts
     // here). The AccountEngine methods may complete asynchronously (bcrypt
     // on the compute pool); their callbacks build and send the response.
-    void dispatch_account_message(
+    // Returns true iff the protobuf request parsed successfully (problem 6).
+    bool dispatch_account_message(
         std::shared_ptr<galaxy::core::net::Session> session,
         const galaxy::core::net::Frame& frame);
 
     // Dispatch a framework room message (0x0020-0x002B): parse the protobuf
     // request, call the appropriate RoomEngine method, send the protobuf
-    // response (section 2.2 / 6.3). Runs on the global strand. RoomEngine
-    // methods are synchronous (return err_code immediately).
-    void dispatch_room_message(
+    // response (section 2.2 / 6.3). Runs on the global strand. Returns true
+    // iff the protobuf request parsed successfully (problem 6).
+    bool dispatch_room_message(
         std::shared_ptr<galaxy::core::net::Session> session,
         const galaxy::core::net::Frame& frame);
 
     // Dispatch a framework match message (0x0060-0x0063): parse the protobuf
     // request, call the appropriate MatchEngine method, send the protobuf
-    // response (section 2.4 / 6.3). Runs on the global strand.
-    void dispatch_match_message(
+    // response (section 2.4 / 6.3). Runs on the global strand. Returns true
+    // iff the protobuf request parsed successfully (problem 6).
+    bool dispatch_match_message(
         std::shared_ptr<galaxy::core::net::Session> session,
         const galaxy::core::net::Frame& frame);
 
@@ -386,8 +400,9 @@ private:
     // request, call the appropriate ChatEngine method, send the protobuf
     // response (section 2.4 / 6.3). Runs on the global strand. ChatEngine
     // methods are synchronous (return err_code immediately); getChannelHistory
-    // returns a vector of ChatMessage records.
-    void dispatch_chat_message(
+    // returns a vector of ChatMessage records. Returns true iff the protobuf
+    // request parsed successfully (problem 6).
+    bool dispatch_chat_message(
         std::shared_ptr<galaxy::core::net::Session> session,
         const galaxy::core::net::Frame& frame);
 

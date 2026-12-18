@@ -39,9 +39,14 @@ namespace galaxy::core::account {
 struct TokenEntry {
     std::string accessTokenHash;   // SHA-256 hex of the raw access token
     std::string refreshTokenHash;  // SHA-256 hex of the raw refresh token
-    int64_t createdAt = 0;         // wall-clock ms (system_now_ms)
-    int64_t lastActiveAt = 0;      // wall-clock ms, drives sliding access expiry
-    int64_t refreshExpireAt = 0;   // wall-clock ms, fixed refresh-token expiry
+    int64_t createdAt = 0;         // wall-clock ms (system_now_ms), display
+    int64_t lastActiveAt = 0;      // wall-clock ms, display value (SessionInfo)
+    int64_t refreshExpireAt = 0;   // wall-clock ms, display value
+    // Monotonic anchors (problem 4 / section 3.1): all expiry differences are
+    // computed on steady_clock, never system_clock. lastActiveSteady slides
+    // forward on every valid message; refreshExpireSteady is fixed at issue.
+    int64_t lastActiveSteady = 0;
+    int64_t refreshExpireSteady = 0;
     std::string clientIp;
     std::uint64_t sessionId = 0;   // bound Session id (0 until a connection binds)
 };
@@ -104,12 +109,16 @@ public:
 
     // Slide the access-token expiry forward for the session owning `token_hash`
     // (called whenever a valid business message updates last_active_time).
+    // `now_ms` is a steady_clock millisecond timestamp (problem 4); the
+    // display field lastActiveAt is refreshed with system_now_ms().
     void touch(int player_id, const std::string& token_hash, int64_t now_ms);
 
     // Slide the access-token expiry forward for the session bound to
     // `session_id`. Used by the business-message activity hook which knows the
     // player_id + session_id but not the token hash (section 2.1: the access
     // token's lastActiveAt must be refreshed on every valid business message).
+    // `now_ms` is steady_clock ms (problem 4); lastActiveAt display value is
+    // refreshed from system_now_ms() in the same place.
     void touchBySession(int player_id, std::uint64_t session_id,
                         int64_t now_ms);
 
@@ -142,7 +151,8 @@ public:
     // Remove all entries whose access token has slid past expiry AND whose
     // refresh token has passed its fixed expiry. Called by the periodic
     // cleanup timer on the global strand (section 2.1: default 1 h cadence).
-    // Returns the number of entries purged.
+    // `now_ms` is steady_clock milliseconds (problem 4). Returns the number
+    // of entries purged.
     std::size_t cleanupExpired(int access_expire_sec, int refresh_expire_sec,
                                int64_t now_ms);
 

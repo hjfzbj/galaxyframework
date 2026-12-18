@@ -120,9 +120,10 @@ public:
                              const std::string& message);
 
     // ---- History (section 2.4) ---------------------------------------------
-    // Sync db read (global strand blocking under WAL). Returns messages older
-    // than `before_time` (exclusive), oldest-first, up to `count`. before_time
-    // = 0 means "most recent".
+    // Sync db read (global strand blocking under WAL). Returns messages with
+    // id < before_time (exclusive id cursor), oldest-first, up to `count`.
+    // before_time = 0 means "most recent" (encoded as id < INT64_MAX; problem
+    // 16 normalizes the cursor to ChatMessage.id, not a wall-clock timestamp).
     std::vector<galaxy::ChatMessage> get_channel_history(
         const std::string& channel_id, int64_t before_time, int count);
 
@@ -146,10 +147,13 @@ private:
     void ensure_world_channel();
     // Look up a channel by id. Returns nullptr if not found.
     Channel* find_channel(const std::string& channel_id);
-    // Broadcast a message to all online subscribers of a channel. Offline
-    // subscribers are skipped (they will pull history on reconnect).
+    // Broadcast a message to the given resolved subscriber set (already
+    // resolved by send_channel_message, avoiding a duplicate world/room
+    // lookup — problem 11). Offline subscribers are skipped (they will pull
+    // history on reconnect).
     void broadcast(const std::string& channel_id, int sender_id,
-                   const std::string& message, int64_t timestamp);
+                   const std::string& message, int64_t timestamp,
+                   const std::unordered_set<int>& members);
     // Persist a message to db_io (async, drop-on-full).
     void persist_message(const std::string& channel_id, int sender_id,
                          const std::string& message, int64_t timestamp);
@@ -175,6 +179,13 @@ private:
     std::unordered_map<std::string, Channel> channels_;
     // Per-player active DM channel ids (for the max_dm_channels cap).
     std::unordered_map<int, std::unordered_set<std::string>> player_dm_channels_;
+    // Reverse index: player id -> managed channels (world/room) the player is
+    // currently subscribed to. Maintained by on_player_online/join_channel/
+    // leave_channel/on_player_offline/on_room_destroyed, so a disconnect only
+    // touches the channels that player actually belongs to instead of scanning
+    // the whole channel table (problem 19).
+    std::unordered_map<int, std::unordered_set<std::string>>
+        player_managed_channels_;
     // Per-player last world-channel send time (steady ms).
     std::unordered_map<int, int64_t> world_cooldown_;
     // Periodic message-retention cleanup timer (section 2.4). Global-strand-

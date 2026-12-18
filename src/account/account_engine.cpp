@@ -17,7 +17,9 @@
 #include "account_engine.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -51,6 +53,7 @@ using galaxy::core::db::Transaction;
 using galaxy::core::net::GlobalStrand;
 using galaxy::core::net::Session;
 using galaxy::core::net::SessionManager;
+using galaxy::core::platform::steady_now_ms;
 using galaxy::core::platform::system_now_ms;
 using galaxy::core::utils::sha256_hash;
 
@@ -65,6 +68,36 @@ namespace {
 // 1099 lives in the account range (1000-1999) and is currently unallocated, so
 // we use it for field-length violations reported by updateProfile.
 constexpr int kProfileValidationFailed = 1099;
+
+// Checked 64-bit add/sub (problem 5): overflow is reported instead of
+// invoking signed-overflow UB (wallet mutation rejects with ServerBusy and
+// writes neither wallet nor ledger). Uses compiler builtins when available
+// and a portable fallback otherwise.
+#if defined(__GNUC__) || defined(__clang__)
+inline bool checked_add_i64(int64_t a, int64_t b, int64_t& out) {
+    return !__builtin_add_overflow(a, b, &out);
+}
+inline bool checked_sub_i64(int64_t a, int64_t b, int64_t& out) {
+    return !__builtin_sub_overflow(a, b, &out);
+}
+#else
+inline bool checked_add_i64(int64_t a, int64_t b, int64_t& out) {
+    if ((b > 0 && a > std::numeric_limits<int64_t>::max() - b) ||
+        (b < 0 && a < std::numeric_limits<int64_t>::min() - b)) {
+        return false;
+    }
+    out = a + b;
+    return true;
+}
+inline bool checked_sub_i64(int64_t a, int64_t b, int64_t& out) {
+    if ((b > 0 && a < std::numeric_limits<int64_t>::min() + b) ||
+        (b < 0 && a > std::numeric_limits<int64_t>::max() + b)) {
+        return false;
+    }
+    out = a - b;
+    return true;
+}
+#endif
 
 // Parse a wallet JSON string into a json object. A missing or malformed
 // payload degrades to an empty object so a corrupt row never aborts a wallet
@@ -578,6 +611,12 @@ void AccountEngine::stop_timers() {
         sync_timer_.cancel();
         token_cleanup_timer_.cancel();
         brute_force_cleanup_timer_.cancel();
+        // Problem 10: also stop the framed purge chain (if in flight) so no
+        // continuation runs during shutdown.
+        if (purge_state_) {
+            purge_state_->timer.cancel();
+            purge_state_.reset();
+        }
     } catch (...) {
         // Ignore: timers are being torn down.
     }
@@ -743,6 +782,8 @@ TokenPair AccountEngine::complete_login(int player_id,
     if (session) {
         session->bind_player(player_id, pair.tokenHash);
         tokens_.bind_session(player_id, pair.tokenHash, keep_sid);
+        // Problem 11: register in the SessionManager player -> session index.
+        session_manager_.on_player_bound(session);
     }
 
     // (Re)load the player's framework data. On a re-login this overwrites the
@@ -1100,48 +1141,88 @@ void AccountEngine::reconnect(const std::string& access_token,
         return;
     }
 
-    // Bind the new connection to the player and rebind the token's session id
-    // (single-token-single-connection: the old connection, if any, is kicked).
-    if (session) {
-        session->bind_player(player_id, v.tokenHash);
-        tokens_.bind_session(player_id, v.tokenHash, session->session_id());
-    }
-
-    // Single-end-login: kick the old connection bound to this token. The old
-    // session's handle_disconnect will see kKicked (intentional) and no-op
-    // (tokens were already re-bound, not revoked, so the new session stays).
-    if (old_sid != 0 && (!session || old_sid != session->session_id())) {
-        auto sessions = session_manager_.find_sessions_by_player(player_id);
-        for (auto& s : sessions) {
-            if (!s || s->session_id() != old_sid) continue;
-            if (s->phase() == Session::Phase::kClosed) break;
-            s->set_disconnect_reason(Session::DisconnectReason::kKicked);
-            if (hooks_.onPlayerDisconnected) {
-                hooks_.onPlayerDisconnected(player_id, old_sid, true);
-            }
-            s->close(Session::DisconnectReason::kKicked);
-            break;
+    // Problem 1: the room-seat restore is asynchronous (RoomEngine runs the
+    // second check on the room strand and always reports back on the global
+    // strand). Binding, token rebind, old-connection kick and data load all
+    // happen only AFTER the room result arrives and succeeds; on failure the
+    // connection stays unauthenticated (kPhase2PostVersionCheck), the token's
+    // sessionId stays old_sid and the old connection is not kicked.
+    auto finish = [this, player_id, old_sid, v, access_token, session, cb](int rc) {
+        if (rc != err_code::Success) {
+            cb(rc, player_id);
+            return;
         }
-    }
-
-    // Ensure the player's framework data is in the online table. On a fresh
-    // reconnect after cleanup_expired_tokens purged the entry, this reloads
-    // from db; otherwise the existing in-memory copy is reused.
-    if (online_players_.find(player_id) == online_players_.end()) {
-        load_player_data(player_id);
-    }
-    // Section 2.2: reconnect the player to their preserved room seat (if any).
-    // The hook returns false if the player was in a room that has dissolved
-    // or the player fled (voluntary leave). In that case the reconnect MUST
-    // fail with ReconnectFailed (section 2.2: 逃跑 = flee, no re-entry).
-    if (hooks_.reconnect_player_to_room) {
-        const bool ok = hooks_.reconnect_player_to_room(player_id);
-        if (!ok) {
+        // The seat restore is asynchronous: if the connection was closed
+        // while waiting for the room strand, do not bind a dead session,
+        // register it in the reverse index, rebind the token or kick the
+        // still-valid old connection.
+        if (session && session->phase() == Session::Phase::kClosed) {
             cb(err_code::ReconnectFailed, player_id);
             return;
         }
+        // The wait for the room strand yields the global strand, so the token
+        // may have been revoked (logout / ban / revokeSession / password
+        // change), rotated (refresh), or rebound by a concurrent reconnect in
+        // the meantime. Re-validate that the same token/session is still
+        // valid before binding; otherwise a revoked token or stale sessionId
+        // could be bound to a fresh kBound connection.
+        const AccessValidation recheck =
+            tokens_.validateAccess(access_token,
+                                   security_.access_token_expire_sec);
+        if (!recheck.ok || recheck.playerId != player_id ||
+            recheck.tokenHash != v.tokenHash || recheck.sessionId != old_sid) {
+            LOG_INFO("account") << "reconnect aborted: token/session changed "
+                                   "while awaiting room restore player="
+                                << player_id;
+            cb(err_code::ReconnectFailed, player_id);
+            return;
+        }
+        // Bind the new connection to the player and rebind the token's
+        // session id (single-token-single-connection: the old connection, if
+        // any, is kicked).
+        if (session) {
+            session->bind_player(player_id, v.tokenHash);
+            tokens_.bind_session(player_id, v.tokenHash, session->session_id());
+            // Problem 11: register in the SessionManager reverse index right
+            // after bind_player (in the async completion, not before).
+            session_manager_.on_player_bound(session);
+        }
+
+        // Single-end-login: kick the old connection bound to this token. The
+        // old session's handle_disconnect will see kKicked (intentional) and
+        // no-op (tokens were already re-bound, not revoked).
+        if (old_sid != 0 && (!session || old_sid != session->session_id())) {
+            auto sessions = session_manager_.find_sessions_by_player(player_id);
+            for (auto& s : sessions) {
+                if (!s || s->session_id() != old_sid) continue;
+                if (s->phase() == Session::Phase::kClosed) break;
+                s->set_disconnect_reason(Session::DisconnectReason::kKicked);
+                if (hooks_.onPlayerDisconnected) {
+                    hooks_.onPlayerDisconnected(player_id, old_sid, true);
+                }
+                s->close(Session::DisconnectReason::kKicked);
+                break;
+            }
+        }
+
+        // Ensure the player's framework data is in the online table. On a
+        // fresh reconnect after cleanup_expired_tokens purged the entry, this
+        // reloads from db; otherwise the existing in-memory copy is reused.
+        if (online_players_.find(player_id) == online_players_.end()) {
+            load_player_data(player_id);
+        }
+        cb(err_code::Success, player_id);
+    };
+
+    // Section 2.2: reconnect the player to their preserved room seat (if
+    // any). The hook is asynchronous and calls `finish` exactly once on the
+    // global strand; failure (room dissolved / player fled) surfaces as
+    // ReconnectFailed without binding the connection.
+    if (hooks_.reconnect_player_to_room) {
+        hooks_.reconnect_player_to_room(player_id, finish);
+    } else {
+        finish(err_code::Success);
     }
-    cb(err_code::Success, player_id);
 }
 
 // ---------------------------------------------------------------------------
@@ -1155,15 +1236,49 @@ void AccountEngine::refresh_token(const std::string& refresh_token,
         refresh_token,
         security_.access_token_expire_sec,
         security_.refresh_token_expire_sec);
+    // Locate the bound connection for the token's session id (problem 2).
+    auto find_bound_session = [this, &outcome]() -> std::shared_ptr<Session> {
+        if (outcome.playerId == 0 || outcome.sessionId == 0) {
+            return nullptr;
+        }
+        auto sessions = session_manager_.find_sessions_by_player(
+            outcome.playerId);
+        for (auto& s : sessions) {
+            if (!s) continue;
+            if (s->phase() == Session::Phase::kClosed) continue;
+            if (s->session_id() != outcome.sessionId) continue;
+            return s;
+        }
+        return nullptr;
+    };
     switch (outcome.status) {
         case RefreshOutcome::Status::kInvalid:
-            cb(err_code::TokenInvalid, 0, {});
+        case RefreshOutcome::Status::kExpired: {
+            // Problem 2: the old entry was already erased from the token
+            // store, so a still-bound kBound connection must not keep
+            // sending business messages. Reply TokenInvalid / TokenExpired
+            // first so the frame is queued (closing first would drop it),
+            // then close that connection precisely by session id.
+            auto bound = find_bound_session();
+            cb(outcome.status == RefreshOutcome::Status::kInvalid
+                   ? err_code::TokenInvalid
+                   : err_code::TokenExpired,
+               0, {});
+            if (bound) {
+                bound->set_disconnect_reason(
+                    Session::DisconnectReason::kKicked);
+                bound->close(Session::DisconnectReason::kKicked);
+            }
             return;
-        case RefreshOutcome::Status::kExpired:
-            cb(err_code::TokenExpired, 0, {});
-            return;
+        }
         case RefreshOutcome::Status::kOk:
         default:
+            // Problem 2: keep Session::token_hash() in sync with the rotated
+            // access token so revokeSession(precise hash) matches this
+            // connection.
+            if (auto s = find_bound_session()) {
+                s->update_token_hash(outcome.pair.tokenHash);
+            }
             cb(err_code::Success, outcome.playerId, outcome.pair);
             return;
     }
@@ -1444,30 +1559,52 @@ std::size_t AccountEngine::purge_inactive_players(int days,
         return 0;
     }
 
-    // In-memory cleanup runs here (global strand) and is O(1) per player, so
-    // even a large sweep does not block the strand for long. The DB work is
-    // then handed to db_io in batches of `batch_size` — one transaction per
-    // batch instead of one per account, so a 100k-account purge enqueues ~1k
-    // tasks rather than 100k (which would swamp the write queue and starve
-    // live players' saves).
-    for (int pid : victims) {
-        tokens_.revokeAll(pid);
-        online_players_.erase(pid);
-        if (hooks_.remove_player_from_leaderboards) {
-            hooks_.remove_player_from_leaderboards(pid);
-        }
-        if (hooks_.remove_player_from_room) {
-            hooks_.remove_player_from_room(pid);
-        }
+    // Problem 10: timed framing + non-blocking DirtyBatchSync. The first frame
+    // runs synchronously and posts at most a bounded number of batches; later
+    // frames are driven by a steady_timer so the global strand is never
+    // blocked waiting on db_io queue space. DirtyBatchSync returns SkippedRetry
+    // immediately when the queue is full; the batch offset then stays put and
+    // the next frame retries. In-memory cleanup is performed only for players
+    // whose DB delete batch was accepted, keeping memory and DB consistent.
+    // Only one framed purge chain runs at a time: cancel any previous
+    // continuation timer before starting the new sweep.
+    if (purge_state_) {
+        purge_state_->timer.cancel();
+        purge_state_.reset();
     }
+    auto state = std::make_shared<PurgeState>(
+        global_strand_.get_inner_executor().context());
+    const std::size_t total = victims.size();
+    state->victims = std::move(victims);
+    state->batch_size = batch_size;
+    state->days = days;
+    purge_state_ = state;
+    purge_inactive_frame(state);
+    const std::size_t queued_first = state->queued;
+    LOG_INFO("account") << "purge_inactive: scheduled " << total
+                        << " inactive account(s) (older than " << days
+                        << " days); first frame queued " << queued_first
+                        << ", remaining frames continue in background";
+    return queued_first;
+}
 
-    std::size_t posted = 0;
-    for (std::size_t off = 0; off < victims.size(); off += batch_size) {
-        const std::size_t end = std::min(off + batch_size, victims.size());
+void AccountEngine::purge_inactive_frame(std::shared_ptr<PurgeState> state) {
+    if (!state || state->off >= state->victims.size()) {
+        return;
+    }
+    // Bound the work per frame: at most kMaxBatchPerFrame batches, each batch
+    // one DirtyBatchSync transaction. No blocking wait on the db_io queue.
+    constexpr int kMaxBatchPerFrame = 4;
+    int posted_this_frame = 0;
+    while (state->off < state->victims.size() &&
+           posted_this_frame < kMaxBatchPerFrame) {
+        const std::size_t off = state->off;
+        const std::size_t end =
+            std::min(off + state->batch_size, state->victims.size());
         std::vector<int> batch(
-            victims.begin() + static_cast<std::ptrdiff_t>(off),
-            victims.begin() + static_cast<std::ptrdiff_t>(end));
-        auto pr = db_io_.post(DbTaskType::ImmediateSave,
+            state->victims.begin() + static_cast<std::ptrdiff_t>(off),
+            state->victims.begin() + static_cast<std::ptrdiff_t>(end));
+        auto pr = db_io_.post(DbTaskType::DirtyBatchSync,
             [batch](Database& db) {
                 Transaction tx(db);
                 for (int pid : batch) {
@@ -1502,20 +1639,58 @@ std::size_t AccountEngine::purge_inactive_players(int days,
                 tx.commit();
             });
         if (pr != PostResult::Accepted) {
+            if (pr == PostResult::SkippedRetry) {
+                // Queue full: do not advance offset; retry this batch on the
+                // next frame (offset stays put, memory not cleaned yet).
+                LOG_WARN("account") << "purge_inactive: db_io full at offset "
+                                    << off << "; retrying next frame";
+                break;
+            }
             LOG_ERROR("account") << "purge_inactive: db_io rejected batch at "
-                                 << "offset " << off << "; " << (end - off)
-                                 << " accounts skipped";
-            break;
+                                 << "offset " << off << " result="
+                                 << static_cast<int>(pr) << "; purge aborted";
+            if (purge_state_.get() == state.get()) {
+                purge_state_.reset();
+            }
+            return;
         }
-        posted += (end - off);
-        LOG_INFO("account") << "purge_inactive: queued " << posted << "/"
-                            << victims.size() << " accounts";
+        // Memory cleanup for the accepted batch only (consistent with the
+        // queued DB deletion).
+        for (int pid : batch) {
+            tokens_.revokeAll(pid);
+            online_players_.erase(pid);
+            if (hooks_.remove_player_from_leaderboards) {
+                hooks_.remove_player_from_leaderboards(pid);
+            }
+            if (hooks_.remove_player_from_room) {
+                hooks_.remove_player_from_room(pid);
+            }
+        }
+        state->off = end;
+        state->queued += (end - off);
+        ++posted_this_frame;
     }
-    LOG_INFO("account") << "purge_inactive: finished, " << posted
-                        << " of " << victims.size() << " inactive accounts "
-                        << "(older than " << days << " days) queued for "
-                        << "deletion";
-    return posted;
+
+    if (state->off >= state->victims.size()) {
+        LOG_INFO("account") << "purge_inactive: finished, " << state->queued
+                            << " of " << state->victims.size()
+                            << " inactive accounts (older than " << state->days
+                            << " days) queued for deletion";
+        if (purge_state_.get() == state.get()) {
+            purge_state_.reset();
+        }
+        return;
+    }
+
+    // Schedule the next frame via a steady_timer (never a synchronous wait).
+    state->timer.expires_after(std::chrono::milliseconds(10));
+    state->timer.async_wait(boost::asio::bind_executor(global_strand_,
+        [this, state](const boost::system::error_code& ec) {
+            if (ec) {
+                return;  // cancelled (shutdown)
+            }
+            purge_inactive_frame(state);
+        }));
 }
 
 int AccountEngine::change_password_sync(int player_id,
@@ -1723,19 +1898,46 @@ int AccountEngine::apply_wallet_mutation(int player_id,
     int64_t ledger_delta = 0;
 
     if (op == kWalletOpSet) {
+        // Target value; INT64_MIN is a valid target. The delta to it may not
+        // be representable (checked below).
         new_value = amount;
-        ledger_delta = amount - current;
     } else if (op == kWalletOpIncr) {
-        new_value = current + amount;
-        ledger_delta = amount;
+        // Problem 5: reject negative amount (only decr may subtract) and
+        // detect signed overflow instead of invoking UB.
+        if (amount < 0) {
+            return err_code::ServerBusy;
+        }
+        if (!checked_add_i64(current, amount, new_value)) {
+            LOG_WARN("account") << "apply_wallet_mutation: incr overflow"
+                                << " player=" << player_id
+                                << " currency=" << currency;
+            return err_code::ServerBusy;
+        }
     } else if (op == kWalletOpDecr) {
+        if (amount < 0) {
+            return err_code::ServerBusy;
+        }
         if (amount > current) {
             return err_code::InsufficientBalance;
         }
-        new_value = current - amount;
-        ledger_delta = -amount;
+        if (!checked_sub_i64(current, amount, new_value)) {
+            LOG_WARN("account") << "apply_wallet_mutation: decr overflow"
+                                << " player=" << player_id
+                                << " currency=" << currency;
+            return err_code::ServerBusy;
+        }
     } else {
         LOG_WARN("account") << "apply_wallet_mutation invalid op=" << op;
+        return err_code::ServerBusy;
+    }
+
+    // Ledger delta must equal the actually written difference. If the
+    // difference itself is not representable in int64 (e.g. set INT64_MAX
+    // from INT64_MIN), refuse the whole mutation (no wallet write, no ledger).
+    if (!checked_sub_i64(new_value, current, ledger_delta)) {
+        LOG_WARN("account") << "apply_wallet_mutation: delta overflow"
+                            << " player=" << player_id
+                            << " currency=" << currency;
         return err_code::ServerBusy;
     }
 
@@ -2337,12 +2539,14 @@ bool AccountEngine::is_ip_blacklisted(const std::string& ip) const {
     if (ip.empty()) return false;
     auto it = ip_locks_.find(ip);
     if (it == ip_locks_.end()) return false;
-    return it->second > system_now_ms();
+    // Monotonic steady_clock (problem 4); NTP/clock changes cannot extend or
+    // clear locks.
+    return it->second > steady_now_ms();
 }
 
 bool AccountEngine::is_account_locked(const std::string& email,
                                       const std::string& ip) const {
-    const int64_t now = system_now_ms();
+    const int64_t now = steady_now_ms();
     auto eit = email_locks_.find(email);
     if (eit != email_locks_.end() && eit->second > now) {
         return true;
@@ -2356,7 +2560,9 @@ bool AccountEngine::is_account_locked(const std::string& email,
 
 int AccountEngine::record_login_failure(const std::string& email,
                                         const std::string& ip) {
-    const int64_t now = system_now_ms();
+    // Monotonic steady_clock (problem 4): lock expiry / sliding windows are
+    // immune to wall-clock jumps.
+    const int64_t now = steady_now_ms();
     const int64_t email_window_ms =
         static_cast<int64_t>(security_.email_lock_window_min) * 60 * 1000;
     const int64_t ip_window_ms =
@@ -2421,7 +2627,7 @@ int AccountEngine::record_login_failure(const std::string& email,
 }
 
 void AccountEngine::cleanup_brute_force() {
-    const int64_t now = system_now_ms();
+    const int64_t now = steady_now_ms();  // monotonic (problem 4)
     const int64_t email_window_ms =
         static_cast<int64_t>(security_.email_lock_window_min) * 60 * 1000;
     const int64_t ip_window_ms =
@@ -2663,7 +2869,8 @@ void AccountEngine::handle_disconnect(std::shared_ptr<Session> session) {
 // Periodic maintenance
 // ---------------------------------------------------------------------------
 std::size_t AccountEngine::cleanup_expired_tokens() {
-    const int64_t now = system_now_ms();
+    // Monotonic steady_clock for expiry checks (problem 4).
+    const int64_t now = steady_now_ms();
     std::size_t purged = tokens_.cleanupExpired(
         security_.access_token_expire_sec,
         security_.refresh_token_expire_sec,
@@ -2692,7 +2899,9 @@ void AccountEngine::touch_session(int player_id, std::uint64_t session_id) {
     // Global strand. Slide the access-token expiry forward so the 1-hour window
     // tracks real connection activity (section 2.1). The activity hook invoked
     // by the SessionManager on every valid business message calls this.
-    tokens_.touchBySession(player_id, session_id, system_now_ms());
+    // Problem 4: pass a monotonic steady_clock timestamp; TokenManager updates
+    // the display wall-clock field itself.
+    tokens_.touchBySession(player_id, session_id, steady_now_ms());
 }
 
 void AccountEngine::flush_dirty_players() {

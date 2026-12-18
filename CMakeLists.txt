@@ -846,6 +846,17 @@ add_subdirectory(src)
 add_executable(galaxy_server src/server_main.cpp)
 target_link_libraries(galaxy_server PRIVATE galaxy_bootstrap)
 target_include_directories(galaxy_server PRIVATE "${GALAXY_GENERATED_INCLUDE_DIR}")
+if(MINGW)
+    # MinGW ld auto-exports every global symbol of a PE executable unless told
+    # otherwise, which would put all statically linked framework/third-party
+    # symbols into the PE export table. galaxy_server is a standalone host
+    # (plugins never resolve host symbols; they only receive the API function
+    # table through galaxy_plugin_init), so keep the export table empty.
+    # Note: explicit __declspec(dllexport) would override this; framework
+    # modules are static archives whose GALAXY_API is empty on Windows
+    # (cmake/galaxy_export.h.in), so nothing overrides it.
+    target_link_options(galaxy_server PRIVATE -Wl,--exclude-all-symbols)
+endif()
 
 # (MinGW system libraries are attached to galaxy_common — see the comment there
 #  for why they must not be attached to this executable.)

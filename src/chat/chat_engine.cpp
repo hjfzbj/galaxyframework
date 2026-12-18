@@ -64,6 +64,7 @@ using galaxy::core::db::PostResult;
 using galaxy::core::db::Statement;
 using galaxy::core::net::Session;
 using galaxy::core::net::SessionManager;
+using galaxy::core::platform::steady_now_ms;
 using galaxy::core::platform::system_now_ms;
 using galaxy::room::RoomEngine;
 
@@ -133,6 +134,8 @@ void ChatEngine::on_player_online(int player_id) {
     // Auto-join the world channel on login (section 2.4).
     ensure_world_channel();
     channels_[kWorldChannelId].members.insert(player_id);
+    // Track the managed-channel membership in the reverse index (problem 19).
+    player_managed_channels_[player_id].insert(kWorldChannelId);
 }
 
 void ChatEngine::on_player_offline(int player_id) {
@@ -141,16 +144,25 @@ void ChatEngine::on_player_offline(int player_id) {
     // when the room engine removes the player; we still drop the membership
     // here so broadcasts stop immediately.
     //
+    // Problem 19: use the reverse index so disconnect only touches the managed
+    // channels this player actually belongs to (no full channel-table scan).
+    //
     // DM channels: membership PERSISTS across disconnect. The channel is
     // between two specific players and is retained for history; both parties
     // may be offline at once and the channel must remain usable when one
     // comes back online. Erasing DM members on offline would empty the member
     // set, causing future sends to be rejected with ChannelNotFound (the
-    // channel exists but the sender is no longer a "member").
-    for (auto& kv : channels_) {
-        if (kv.second.managed) {
-            kv.second.members.erase(player_id);
+    // channel exists but the sender is no longer a "member"). DM channels are
+    // not managed and therefore never appear in the managed-channel index.
+    auto idx_it = player_managed_channels_.find(player_id);
+    if (idx_it != player_managed_channels_.end()) {
+        for (const std::string& channel_id : idx_it->second) {
+            auto ch_it = channels_.find(channel_id);
+            if (ch_it != channels_.end()) {
+                ch_it->second.members.erase(player_id);
+            }
         }
+        player_managed_channels_.erase(idx_it);
     }
     // DM channel index (player_dm_channels_) is NOT cleared: the DM channels
     // themselves persist across disconnect, so the per-player cap counter must
@@ -172,7 +184,21 @@ void ChatEngine::on_room_created(int room_id) {
 
 void ChatEngine::on_room_destroyed(int room_id) {
     std::string id = kRoomChannelPrefix + std::to_string(room_id);
-    channels_.erase(id);
+    auto it = channels_.find(id);
+    if (it != channels_.end()) {
+        // Drop the destroyed channel from every member's reverse index so no
+        // stale entry lingers (problem 19).
+        for (int member : it->second.members) {
+            auto pidx = player_managed_channels_.find(member);
+            if (pidx != player_managed_channels_.end()) {
+                pidx->second.erase(id);
+                if (pidx->second.empty()) {
+                    player_managed_channels_.erase(pidx);
+                }
+            }
+        }
+        channels_.erase(it);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -203,6 +229,7 @@ int ChatEngine::join_channel(int player_id, const std::string& channel_id) {
         return err_code::Success;
     }
     ch->members.insert(player_id);
+    player_managed_channels_[player_id].insert(ch->id);
     return err_code::Success;
 }
 
@@ -218,6 +245,13 @@ int ChatEngine::leave_channel(int player_id, const std::string& channel_id) {
         return err_code::Success;
     }
     ch->members.erase(player_id);
+    auto pidx = player_managed_channels_.find(player_id);
+    if (pidx != player_managed_channels_.end()) {
+        pidx->second.erase(ch->id);
+        if (pidx->second.empty()) {
+            player_managed_channels_.erase(pidx);
+        }
+    }
     return err_code::Success;
 }
 
@@ -318,8 +352,10 @@ int ChatEngine::send_channel_message(int player_id,
     }
 
     // World-channel cooldown (section 2.4: per-player, not per-IP).
+    // Problem 4: cooldown deltas use the monotonic steady clock, never
+    // system_clock wall time.
     if (ch->id == kWorldChannelId) {
-        const int64_t now = system_now_ms();
+        const int64_t now = steady_now_ms();
         if (!check_world_cooldown(player_id, now)) {
             return err_code::Cooldown;
         }
@@ -364,8 +400,9 @@ int ChatEngine::send_channel_message(int player_id,
     const int64_t timestamp = system_now_ms();
     // Broadcast to online subscribers first (realtime), then persist. Both use
     // the canonical channel id so history and push are consistent regardless
-    // of which party initiated the send.
-    broadcast(eff_channel_id, player_id, filtered, timestamp);
+    // of which party initiated the send. The already-resolved member set is
+    // passed down (problem 11) so room/world lookups are not repeated.
+    broadcast(eff_channel_id, player_id, filtered, timestamp, members);
     persist_message(eff_channel_id, player_id, filtered, timestamp);
     return err_code::Success;
 }
@@ -392,8 +429,8 @@ std::vector<galaxy::ChatMessage> ChatEngine::get_channel_history(
             Statement stmt = db.prepare(
                 "SELECT id, channel_id, sender_id, message, timestamp"
                 " FROM chat_messages"
-                " WHERE channel_id = ? AND timestamp < ?"
-                " ORDER BY timestamp DESC"
+                " WHERE channel_id = ? AND id < ?"
+                " ORDER BY id DESC"
                 " LIMIT ?;");
             if (!stmt.valid()) return out;
             stmt.bind(1, channel_id);
@@ -534,12 +571,8 @@ Channel* ChatEngine::find_channel(const std::string& channel_id) {
 }
 
 void ChatEngine::broadcast(const std::string& channel_id, int sender_id,
-                           const std::string& message, int64_t timestamp) {
-    Channel* ch = find_channel(channel_id);
-    if (!ch) {
-        return;
-    }
-    auto members = resolve_members(*ch);
+                           const std::string& message, int64_t timestamp,
+                           const std::unordered_set<int>& members) {
     if (members.empty()) {
         return;
     }

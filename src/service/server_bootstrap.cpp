@@ -845,10 +845,16 @@ void handle_console_command(ServerState& s, const std::string& line) {
                         "proceed:\n  purge_inactive %d --yes\n", days);
             return;
         }
-        std::printf("Purging %zu account(s)...\n", targets.size());
-        const std::size_t deleted = s.account->purge_inactive_players(days, 100);
-        std::printf("Purge finished: %zu account(s) deleted "
-                    "(online accounts were skipped)\n", deleted);
+        std::printf("Purging %zu account(s) (framed, non-blocking)...\n",
+                    targets.size());
+        const std::size_t scheduled =
+            s.account->purge_inactive_players(days, 100);
+        // Problem 10: purge_inactive_players returns immediately after the
+        // first frame; remaining frames run in the background (progress is
+        // logged per frame). Report queued count, not a completed deletion.
+        std::printf("Purge scheduled: %zu account(s) queued in the first frame; "
+                    "remaining frames will continue in background "
+                    "(online accounts are skipped)\n", scheduled);
     } else if (cmd == "reload") {
         // Section 2.6 line 320: hot-reload only safe items (log level, match
         // params, chat cooldown). Port/TLS/DB path etc. are silently ignored
@@ -1327,30 +1333,28 @@ int run_server(int argc, char** argv) {
             [&room = s.room](int player_id) -> bool {
                 return room->is_player_in_match(player_id);
             };
-        // Section 2.2: on a 0x0012 reconnect, restore the player's preserved
-        // room seat (if any). Returns false if the player was in a room that
-        // has dissolved or the player fled (voluntary leave) — the account
-        // layer then fails the reconnect with ReconnectFailed. If the player
-        // was not in any room (room_id == 0), returns true (nothing to do).
-        // Runs on the global strand; seat restoration is posted to the room
-        // strand internally by reconnect_player.
+        // Section 2.2 / problem 1: on a 0x0012 reconnect, restore the player's
+        // preserved room seat (if any) asynchronously. `done` is invoked
+        // exactly once on the global strand: immediately for room_id==0
+        // (Success) or can_reconnect_to_room failure (ReconnectFailed), or by
+        // RoomEngine::reconnect_player (sync precondition result / async room
+        // strand result, always posted back to the global strand).
         hooks.reconnect_player_to_room =
-            [&room = s.room](int player_id) -> bool {
+            [&room = s.room](int player_id, std::function<void(int)> done) {
                 const int room_id = room->get_player_room_id(player_id);
                 if (room_id == 0) {
-                    return true;  // not in a room: nothing to restore
+                    done(core::net::err_code::Success);
+                    return;
                 }
                 // Synchronous precondition check: room alive + seat preserved.
                 if (!room->can_reconnect_to_room(player_id)) {
-                    return false;  // room dissolved or player fled
+                    done(core::net::err_code::ReconnectFailed);
+                    return;
                 }
-                // Preconditions pass; fire the async seat restoration. The
-                // result is best-effort (logged by RoomEngine).
-                room->reconnect_player(player_id, room_id,
-                    [](int /*err*/) {
-                        // Result is best-effort; logged by RoomEngine.
-                    });
-                return true;
+                // Forward the completion callback verbatim: RoomEngine calls
+                // it exactly once (either inline on precondition failure or
+                // from the room strand, posted to the global strand).
+                room->reconnect_player(player_id, room_id, std::move(done));
             };
         // Section 2.1 GDPR: wire leaderboard export/delete to LeaderboardEngine.
         hooks.export_leaderboard_data =
@@ -1380,9 +1384,10 @@ int run_server(int argc, char** argv) {
             return true;
         },
         // Business message (section 6.3): delegates to GalaxyServiceImpl.
+        // Returns whether the message was legal + validated (problem 6).
         [&svc = s.service](std::shared_ptr<Session> session,
-                           const Frame& frame) {
-            svc->dispatch_business_message(session, frame);
+                           const Frame& frame) -> bool {
+            return svc->dispatch_business_message(session, frame);
         },
         // Disconnect (sections 2.1 / 2.2 / 2.5): notifies every engine.
         [&acct = s.account, &mtch = s.match,

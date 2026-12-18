@@ -64,6 +64,10 @@ struct MatchEntry {
     // Criteria expansion state (section 2.5).
     int expand_round = 0;
     int64_t last_expand_ms = 0;
+    // Monotonic enqueue generation (problem 7). Distinguishes a cancel +
+    // re-enqueue done inside a hook from the entry a tick snapshotted, even
+    // when both happen within the same steady millisecond.
+    std::uint64_t enqueue_seq = 0;
 };
 
 class GALAXY_API MatchEngine {
@@ -164,6 +168,7 @@ private:
 
     // ---- Global state (global strand only) ---------------------------------
     std::unordered_map<int, MatchEntry> pool_;
+    std::uint64_t next_enqueue_seq_ = 0;  // problem 7: per-enqueue generation
     bool running_ = false;
     bool paused_ = false;
     boost::asio::steady_timer match_timer_;

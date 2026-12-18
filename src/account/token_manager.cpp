@@ -16,6 +16,7 @@
 
 namespace galaxy::core::account {
 
+using galaxy::core::platform::steady_now_ms;
 using galaxy::core::platform::system_now_ms;
 using galaxy::core::utils::sha256_hash;
 
@@ -71,12 +72,16 @@ TokenPair TokenManager::issue(int player_id, const std::string& client_ip,
     pair.tokenHash = sha256_hash(pair.accessToken);
 
     int64_t now = system_now_ms();
+    int64_t now_steady = steady_now_ms();
     TokenEntry e;
     e.accessTokenHash = pair.tokenHash;
     e.refreshTokenHash = sha256_hash(pair.refreshToken);
     e.createdAt = now;
     e.lastActiveAt = now;
     e.refreshExpireAt = now + static_cast<int64_t>(refresh_expire_sec) * 1000;
+    e.lastActiveSteady = now_steady;
+    e.refreshExpireSteady =
+        now_steady + static_cast<int64_t>(refresh_expire_sec) * 1000;
     e.clientIp = client_ip;
     e.sessionId = session_id;
     (void)access_expire_sec;  // access expiry is sliding, checked at validate time
@@ -89,14 +94,15 @@ AccessValidation TokenManager::validateAccess(const std::string& access_token,
     AccessValidation out;
     if (access_token.empty()) return out;
     std::string digest = sha256_hash(access_token);
-    int64_t now = system_now_ms();
+    int64_t now = steady_now_ms();
     int64_t window = static_cast<int64_t>(access_expire_sec) * 1000;
     for (const auto& kv : table_) {
         for (const auto& e : kv.second) {
             if (!constant_time_equal(e.accessTokenHash, digest)) continue;
             // Sliding expiry: the access token is valid while the connection
-            // has been active within the access-token window.
-            if (now - e.lastActiveAt > window) {
+            // has been active within the access-token window (monotonic
+            // steady_clock anchor, problem 4).
+            if (now - e.lastActiveSteady > window) {
                 return out;  // expired -> treated as invalid (use refresh)
             }
             out.ok = true;
@@ -115,7 +121,7 @@ RefreshOutcome TokenManager::refresh(const std::string& refresh_token,
     RefreshOutcome out;
     if (refresh_token.empty()) return out;
     std::string digest = sha256_hash(refresh_token);
-    int64_t now = system_now_ms();
+    int64_t now = steady_now_ms();
 
     // Linear scan: refresh is infrequent (at most once per access-token
     // lifetime per player), so a full table walk is cheaper than maintaining
@@ -123,8 +129,13 @@ RefreshOutcome TokenManager::refresh(const std::string& refresh_token,
     for (auto& kv : table_) {
         for (auto it = kv.second.begin(); it != kv.second.end(); ++it) {
             if (!constant_time_equal(it->refreshTokenHash, digest)) continue;
-            if (now > it->refreshExpireAt) {
+            if (now > it->refreshExpireSteady) {
                 out.status = RefreshOutcome::Status::kExpired;
+                // Problem 2: report the owning identity so the caller can
+                // locate and close the still-bound connection whose token was
+                // just purged.
+                out.playerId = kv.first;
+                out.sessionId = it->sessionId;
                 // Purge the expired entry while we are here.
                 kv.second.erase(it);
                 return out;
@@ -140,7 +151,11 @@ RefreshOutcome TokenManager::refresh(const std::string& refresh_token,
             if (np.accessToken.empty()) {
                 // RAND_bytes failed mid-rotation; the old tokens are already
                 // gone, so the client must re-authenticate from scratch.
+                // Problem 2: report the owning identity so the caller can
+                // close the still-bound connection.
                 out.status = RefreshOutcome::Status::kInvalid;
+                out.playerId = player_id;
+                out.sessionId = session_id;
                 return out;
             }
             out.status = RefreshOutcome::Status::kOk;
@@ -159,7 +174,8 @@ void TokenManager::touch(int player_id, const std::string& token_hash,
     if (it == table_.end()) return;
     for (auto& e : it->second) {
         if (constant_time_equal(e.accessTokenHash, token_hash)) {
-            e.lastActiveAt = now_ms;
+            e.lastActiveSteady = now_ms;
+            e.lastActiveAt = system_now_ms();
             return;
         }
     }
@@ -171,7 +187,10 @@ void TokenManager::touchBySession(int player_id, std::uint64_t session_id,
     if (it == table_.end()) return;
     for (auto& e : it->second) {
         if (e.sessionId == session_id) {
-            e.lastActiveAt = now_ms;
+            // Problem 4: monotonic anchor drives expiry logic; the display
+            // field keeps a wall-clock timestamp for getActiveSessions.
+            e.lastActiveSteady = now_ms;
+            e.lastActiveAt = system_now_ms();
             return;
         }
     }
@@ -203,19 +222,21 @@ std::uint64_t TokenManager::session_id_for(int player_id,
 
 std::vector<galaxy::SessionInfo> TokenManager::activeSessions(
     int player_id, int access_expire_sec, int refresh_expire_sec) const {
+    // Each entry already carries its own monotonic refresh deadline
+    // (refreshExpireSteady), so the per-call refresh window is not needed.
+    (void)refresh_expire_sec;
     std::vector<galaxy::SessionInfo> out;
     auto it = table_.find(player_id);
     if (it == table_.end()) return out;
-    int64_t now = system_now_ms();
+    int64_t now = steady_now_ms();
     int64_t access_window = static_cast<int64_t>(access_expire_sec) * 1000;
-    int64_t refresh_window = static_cast<int64_t>(refresh_expire_sec) * 1000;
-    (void)refresh_window;
     for (const auto& e : it->second) {
         // A session is "active" if its access token is still within the
         // sliding window OR its refresh token has not yet expired (the client
-        // may still be able to resume via refresh).
-        bool access_live = (now - e.lastActiveAt) <= access_window;
-        bool refresh_live = now <= e.refreshExpireAt;
+        // may still be able to resume via refresh). Both comparisons use the
+        // monotonic anchors (problem 4); display fields stay wall-clock.
+        bool access_live = (now - e.lastActiveSteady) <= access_window;
+        bool refresh_live = now <= e.refreshExpireSteady;
         if (!access_live && !refresh_live) continue;
         galaxy::SessionInfo info;
         info.tokenHash = e.accessTokenHash;
@@ -270,8 +291,8 @@ std::size_t TokenManager::cleanupExpired(int access_expire_sec,
     for (auto it = table_.begin(); it != table_.end();) {
         auto& vec = it->second;
         for (auto eit = vec.begin(); eit != vec.end();) {
-            bool access_expired = (now_ms - eit->lastActiveAt) > access_window;
-            bool refresh_expired = now_ms > eit->refreshExpireAt;
+            bool access_expired = (now_ms - eit->lastActiveSteady) > access_window;
+            bool refresh_expired = now_ms > eit->refreshExpireSteady;
             if (access_expired && refresh_expired) {
                 eit = vec.erase(eit);
                 ++purged;

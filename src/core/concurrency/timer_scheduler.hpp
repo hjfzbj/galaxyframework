@@ -67,7 +67,8 @@ public:
     // NOTE (section 3.2): room-bound timer callbacks MUST verify room
     // liveness before running business logic; do not assume that cancelTimer
     // prevents a callback that was already dispatched from running.
-    std::uint64_t startTimer(int roomId, int ms, bool repeat, TimerCallback cb);
+    std::uint64_t startTimer(int roomId, std::int64_t ms, bool repeat,
+                             TimerCallback cb);
 
     // Cancel a single timer. An invalid / unknown id is silently ignored.
     void cancelTimer(std::uint64_t timerId);
@@ -85,7 +86,9 @@ private:
         explicit TimerEntry(boost::asio::io_context& io) : timer(io) {}
         std::uint64_t id = 0;
         int room_id = -1;
-        int ms = 0;
+        // 64-bit delay/period in ms: a legal annual cron delay (~1 year) or
+        // other long delay must not be truncated to 32-bit (problem 3).
+        std::int64_t ms = 0;
         bool repeat = false;
         bool cancelled = false;
         TimerCallback callback;

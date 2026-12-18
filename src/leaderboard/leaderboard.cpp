@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "log/logger.hpp"
 
@@ -241,6 +243,24 @@ void Leaderboard::incrementScore(int32_t player_id, int64_t delta,
                 << ", saturated to INT64_MIN";
         }
     }
+    // Problem 17: incrementScore is NOT gated by the "best" policy. Once the
+    // saturated delta result is computed, a player already on the board is
+    // written directly via putScore (scope/rules unchanged: old bucket erased,
+    // new bucket inserted, metadata kept when the call passes none). The
+    // capacity/best check only applies to a brand-new player via updateScore.
+    if (it != player_to_score_.end()) {
+        // Preserve existing metadata when the caller provides none (matches
+        // the non-better branch of updateScore: never wipe metadata on a plain
+        // score increment/decrement).
+        if (metadata.empty()) {
+            auto meta_it = player_to_meta_.find(player_id);
+            if (meta_it != player_to_meta_.end()) {
+                metadata = meta_it->second;
+            }
+        }
+        putScore(player_id, new_score, std::move(metadata));
+        return;
+    }
     updateScore(player_id, new_score, std::move(metadata));
 }
 
@@ -325,11 +345,28 @@ int Leaderboard::getRank(int32_t player_id) const {
 
 std::vector<std::pair<int32_t, int64_t>> Leaderboard::getTopPlayers(
     int count) const {
+    // Problem 5: clamp the request into [0, size()] before slicing.
+    const int board_size = size();
+    if (count <= 0) {
+        return {};
+    }
+    if (count > board_size) {
+        count = board_size;
+    }
     return collectRanked(0, count);
 }
 
 std::vector<std::pair<int32_t, int64_t>> Leaderboard::getSurroundingPlayers(
     int32_t player_id, int count) const {
+    // Problem 5: clamp count into [0, size()] up front; compute total in 64
+    // bits so 2 * count + 1 cannot overflow int when size() is large.
+    const int board_size = size();
+    if (count < 0) {
+        count = 0;
+    }
+    if (count > board_size) {
+        count = board_size;
+    }
     int rank = getRank(player_id);
     if (rank == 0) {
         return {};
@@ -337,14 +374,25 @@ std::vector<std::pair<int32_t, int64_t>> Leaderboard::getSurroundingPlayers(
     // Section 2.3: `count` players before + the player + `count` players after.
     // rank is 1-based, so rank-1 is the 0-based offset of the player.
     int skip = std::max(0, rank - 1 - count);
-    int total = 2 * count + 1;
-    return collectRanked(skip, total);
+    int64_t total64 = 2 * static_cast<int64_t>(count) + 1;
+    if (total64 > board_size) {
+        total64 = board_size;
+    }
+    return collectRanked(skip, static_cast<int>(total64));
 }
 
 std::vector<std::pair<int32_t, int64_t>> Leaderboard::getPage(
     int offset, int count) const {
     if (offset < 0 || count <= 0) {
         return {};
+    }
+    // Problem 5: clamp count (and offset) into the valid board range.
+    const int board_size = size();
+    if (count > board_size) {
+        count = board_size;
+    }
+    if (offset > board_size) {
+        offset = board_size;
     }
     return collectRanked(offset, count);
 }
@@ -362,10 +410,54 @@ std::vector<int64_t> Leaderboard::getScoresBatch(
 
 std::vector<int> Leaderboard::getRanksBatch(
     const std::vector<int32_t>& player_ids) const {
-    std::vector<int> result;
-    result.reserve(player_ids.size());
-    for (auto pid : player_ids) {
-        result.push_back(getRank(pid));
+    std::vector<int> result(player_ids.size(), 0);
+    if (player_ids.empty()) {
+        return result;
+    }
+
+    // Problem 12: one ordered traversal instead of one O(K) scan per player.
+    // Only ranks of requested players are recorded; traversal stops as soon as
+    // every distinct requested player has been seen. The final array is
+    // assembled in the input order with 0 for players not on the board.
+    std::unordered_set<int32_t> wanted(player_ids.begin(), player_ids.end());
+    std::unordered_map<int32_t, int> found_rank;
+    found_rank.reserve(wanted.size());
+
+    int rank = 1;
+    if (order_ == SortOrder::Desc) {
+        for (auto map_it = score_to_players_.rbegin();
+             map_it != score_to_players_.rend() &&
+             found_rank.size() < wanted.size();
+             ++map_it) {
+            // std::set<int32_t> ascending matches the playerId tie-break for
+            // ordinal ranking (section 2.3).
+            for (int32_t pid : map_it->second) {
+                if (wanted.find(pid) != wanted.end()) {
+                    found_rank.emplace(pid, rank);
+                }
+                ++rank;
+            }
+        }
+    } else {
+        for (const auto& [score, players] : score_to_players_) {
+            (void)score;
+            for (int32_t pid : players) {
+                if (wanted.find(pid) != wanted.end()) {
+                    found_rank.emplace(pid, rank);
+                }
+                ++rank;
+            }
+            if (found_rank.size() >= wanted.size()) {
+                break;
+            }
+        }
+    }
+
+    for (std::size_t i = 0; i < player_ids.size(); ++i) {
+        auto it = found_rank.find(player_ids[i]);
+        if (it != found_rank.end()) {
+            result[i] = it->second;
+        }
     }
     return result;
 }

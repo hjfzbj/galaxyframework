@@ -7,11 +7,24 @@
 // Platform-specific export attributes. All third-party dependency symbols are
 // hidden by default; only framework interfaces annotated with GALAXY_API are
 // exported, preventing global symbol-table pollution and plugin ABI conflicts.
+//
+// Windows note: every framework module is a STATIC archive (section 9.2.2).
+// An explicit __declspec(dllexport) on objects that are statically linked into
+// galaxy_server.exe is recorded in the PE .drectve section and forces those
+// symbols into the executable's PE export table (E-21.a: the executable must
+// export no framework symbols). Static linkage needs no export/import
+// decoration, so GALAXY_API is empty on Windows unless an actual shared
+// library build opts in with GALAXY_SHARED (define GALAXY_EXPORTS on the
+// producing side there).
 #if defined(_WIN32)
-    #if defined(GALAXY_EXPORTS)
-        #define GALAXY_API __declspec(dllexport)
+    #if defined(GALAXY_SHARED)
+        #if defined(GALAXY_EXPORTS)
+            #define GALAXY_API __declspec(dllexport)
+        #else
+            #define GALAXY_API __declspec(dllimport)
+        #endif
     #else
-        #define GALAXY_API __declspec(dllimport)
+        #define GALAXY_API
     #endif
     #define GALAXY_LOCAL
 #else

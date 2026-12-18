@@ -320,6 +320,11 @@ bool Database::init_schema() {
             ");") == DbResult::Fatal) return false;
     if (exec("CREATE INDEX IF NOT EXISTS idx_chat_channel_time "
              "ON chat_messages(channel_id, timestamp);") == DbResult::Fatal) return false;
+    // Id-cursor history pages (problem 16: WHERE channel_id=? AND id<?
+    // ORDER BY id DESC LIMIT ?) use this index directly instead of sorting
+    // every message of the channel in a temp B-tree.
+    if (exec("CREATE INDEX IF NOT EXISTS idx_chat_channel_id "
+             "ON chat_messages(channel_id, id);") == DbResult::Fatal) return false;
     if (exec("CREATE INDEX IF NOT EXISTS idx_chat_sender "
              "ON chat_messages(sender_id);") == DbResult::Fatal) return false;
     // notifications (section 2.7)
@@ -335,6 +340,10 @@ bool Database::init_schema() {
             ");") == DbResult::Fatal) return false;
     if (exec("CREATE INDEX IF NOT EXISTS idx_notifications_player "
              "ON notifications(player_id, read, created_at);") == DbResult::Fatal) return false;
+    // Id-cursor pull/delete (problem 21: WHERE player_id=? AND id<? [ORDER
+    // BY id DESC LIMIT ?]) use this index directly without a temp sort.
+    if (exec("CREATE INDEX IF NOT EXISTS idx_notifications_player_id "
+             "ON notifications(player_id, id);") == DbResult::Fatal) return false;
     // storage_objects (section 5.3)
     if (exec(
             "CREATE TABLE IF NOT EXISTS storage_objects ("

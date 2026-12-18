@@ -14,6 +14,7 @@
 #include "log/logger.hpp"
 #include "utils/cron_parser.hpp"
 #include "utils/hook_timer.hpp"
+#include "utils/platform/platform.hpp"  // steady_now_ms (problem 4)
 
 namespace galaxy::leaderboard {
 
@@ -29,6 +30,15 @@ int64_t now_system_ms() noexcept {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::system_clock::now().time_since_epoch())
         .count();
+}
+
+// Problem 4 (same rule as TournamentEngine): convert a wall-clock cron target
+// into a monotonic steady-clock deadline; the timer wait is measured on
+// steady_clock rather than from a system_clock difference.
+int64_t steady_deadline_from_wall_ms(int64_t target_wall_ms,
+                                     int64_t wall_now_ms) noexcept {
+    return galaxy::core::platform::steady_now_ms() +
+           (target_wall_ms - wall_now_ms);
 }
 
 // Big-endian uint16 (for the version header, section 2.3).
@@ -140,7 +150,16 @@ void LeaderboardEngine::arm_reset_timer(const std::string& name) {
         return;
     }
 
-    const int64_t delay_ms = next_ms - now_ms;
+    // Problem 4: the cron hit is a wall-clock target; arm the steady_timer
+    // with a monotonically measured remaining delay (not a raw system-clock
+    // difference driving the timer).
+    const int64_t deadline_ms =
+        steady_deadline_from_wall_ms(next_ms, now_ms);
+    int64_t delay_ms =
+        deadline_ms - galaxy::core::platform::steady_now_ms();
+    if (delay_ms < 0) {
+        delay_ms = 0;
+    }
     auto& slot = reset_timers_[name];
     if (!slot) {
         slot = std::make_unique<boost::asio::steady_timer>(io_);

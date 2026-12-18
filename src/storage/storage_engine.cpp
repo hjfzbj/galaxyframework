@@ -71,66 +71,122 @@ bool StorageEngine::writeStorageObject(
             Database& db) -> bool {
             int64_t now = system_now_ms();
 
-            if (expected_version >= 0) {
-                // Optimistic concurrency: verify the current version matches.
-                Statement sel = db.prepare(
-                    "SELECT version FROM storage_objects"
-                    " WHERE collection = ? AND owner_id = ? AND key = ?;");
-                if (!sel.valid()) return false;
-                sel.bind(1, collection);
-                sel.bind(2, caller_player_id);
-                sel.bind(3, key);
-                if (sel.step() != DbResult::Ok) {
-                    // Object does not exist: cannot match any expected version.
+            // Problem 9: two-step target location.
+            //   Step 1: the caller's own object (collection, caller, key).
+            //   Step 2 (only when step 1 misses): a PUBLIC_WRITE (3) object
+            //           owned by someone else under the same (collection, key).
+            //             - exactly one candidate: update it in place, keeping
+            //               its owner_id and forcing permission = 3 (PublicWrite)
+            //               so a non-owner cannot narrow the shared object's
+            //               permission and lock others out;
+            //             - more than one candidate: ambiguous (the unique key
+            //               is (collection, owner_id, key)), WARN + return false;
+            //             - zero candidates: create the caller's own object
+            //               (existing upsert semantics).
+            int64_t target_id = 0;
+            int64_t current_version = 0;
+            bool found = false;
+            bool owner_is_caller = true;
+
+            Statement own = db.prepare(
+                "SELECT id, version FROM storage_objects"
+                " WHERE collection = ? AND owner_id = ? AND key = ?;");
+            if (!own.valid()) return false;
+            own.bind(1, collection);
+            own.bind(2, caller_player_id);
+            own.bind(3, key);
+            if (own.step() == DbResult::Ok) {
+                target_id = own.column_int64(0);
+                current_version = own.column_int64(1);
+                found = true;
+            } else {
+                Statement shared = db.prepare(
+                    "SELECT id, owner_id, version FROM storage_objects"
+                    " WHERE collection = ? AND key = ? AND permission = ?;");
+                if (!shared.valid()) return false;
+                shared.bind(1, collection);
+                shared.bind(2, key);
+                shared.bind(3, static_cast<int>(PublicWrite));
+                int candidate_count = 0;
+                int64_t cand_id = 0;
+                int64_t cand_version = 0;
+                while (shared.step() == DbResult::Ok) {
+                    ++candidate_count;
+                    if (candidate_count == 1) {
+                        cand_id = shared.column_int64(0);
+                        cand_version = shared.column_int64(2);
+                    } else {
+                        break;  // ambiguity detected; no need to scan further
+                    }
+                }
+                if (candidate_count > 1) {
+                    LOG_WARN("storage")
+                        << "writeStorageObject rejected: ambiguous PUBLIC_WRITE"
+                        << " objects collection=" << collection
+                        << " key=" << key
+                        << " caller=" << caller_player_id;
                     return false;
                 }
-                int64_t current_version = sel.column_int64(0);
-                if (current_version != expected_version) {
+                if (candidate_count == 1) {
+                    target_id = cand_id;
+                    current_version = cand_version;
+                    found = true;
+                    owner_is_caller = false;
+                }
+            }
+
+            if (found) {
+                if (expected_version >= 0 &&
+                    current_version != expected_version) {
                     // Version mismatch (error 5002, section 5.3).
                     return false;
                 }
-                // Version matches: update with version + 1.
+                // Non-owner updates of a PUBLIC_WRITE object keep permission
+                // pinned at 3 (PublicWrite); the owner may change permission
+                // freely on their own object.
+                int effective_permission =
+                    owner_is_caller ? permission : static_cast<int>(PublicWrite);
                 Statement upd = db.prepare(
                     "UPDATE storage_objects"
                     " SET value = ?, permission = ?, version = ?,"
                     " updated_at = ?"
-                    " WHERE collection = ? AND owner_id = ? AND key = ?;");
+                    " WHERE id = ?;");
                 if (!upd.valid()) return false;
                 const void* blob = value.empty() ? static_cast<const void*>("") : static_cast<const void*>(value.data());
                 upd.bind(1, blob, static_cast<int>(value.size()));
-                upd.bind(2, permission);
+                upd.bind(2, effective_permission);
                 upd.bind(3, current_version + 1);
                 upd.bind(4, now);
-                upd.bind(5, collection);
-                upd.bind(6, caller_player_id);
-                upd.bind(7, key);
+                upd.bind(5, target_id);
                 return (upd.step() == DbResult::Done);
             }
 
-            // expected_version == -1: skip version check, upsert.
-            // On conflict(collection, owner_id, key), update all fields and
-            // increment version. New rows get version 0.
-            Statement ups = db.prepare(
+            // Not found: expected_version >= 0 cannot match any existing
+            // version (mirrors the previous behaviour).
+            if (expected_version >= 0) {
+                return false;
+            }
+
+            // expected_version == -1: create the caller's own object. A
+            // conflict on the unique key is impossible here (step 1 missed),
+            // so a plain INSERT matches the upsert outcome while keeping the
+            // new-row version 0 semantics.
+            Statement ins = db.prepare(
                 "INSERT INTO storage_objects"
                 " (collection, key, owner_id, value, permission,"
                 "  version, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT(collection, owner_id, key) DO UPDATE SET"
-                "  value = excluded.value,"
-                "  permission = excluded.permission,"
-                "  version = storage_objects.version + 1,"
-                "  updated_at = excluded.updated_at;");
-            if (!ups.valid()) return false;
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?);");
+            if (!ins.valid()) return false;
             const void* blob = value.empty() ? static_cast<const void*>("") : static_cast<const void*>(value.data());
-            ups.bind(1, collection);
-            ups.bind(2, key);
-            ups.bind(3, caller_player_id);
-            ups.bind(4, blob, static_cast<int>(value.size()));
-            ups.bind(5, permission);
-            ups.bind(6, 0);  // initial version for new rows
-            ups.bind(7, now);
-            ups.bind(8, now);
-            return (ups.step() == DbResult::Done);
+            ins.bind(1, collection);
+            ins.bind(2, key);
+            ins.bind(3, caller_player_id);
+            ins.bind(4, blob, static_cast<int>(value.size()));
+            ins.bind(5, permission);
+            ins.bind(6, 0);  // initial version for new rows
+            ins.bind(7, now);
+            ins.bind(8, now);
+            return (ins.step() == DbResult::Done);
         },
         result);
     return ok && result;

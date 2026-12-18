@@ -108,13 +108,15 @@ public:
     //     Returns true to pass the handshake (section 4.7).
     //   * BusinessMessageHandler: receives the session and a copy of the frame
     //     for account-range (0x0010-0x0FFF) and game-logic (0x1000-0xFFFF)
-    //     messages. Step 5/6 routes these further.
+    //     messages. Step 5/6 routes these further. Returns true when the
+    //     message was legal and successfully validated (problem 6: activity /
+    //     token sliding-window refresh only happens for valid messages).
     //   * DisconnectHandler: post-disconnect business logic (token teardown,
     //     onPlayerDisconnected). Step 5/6 wires this.
     using VersionCheckHandler =
         std::function<bool(const RuntimeContext&, const std::string&)>;
     using BusinessMessageHandler =
-        std::function<void(std::shared_ptr<Session>, const Frame&)>;
+        std::function<bool(std::shared_ptr<Session>, const Frame&)>;
     using DisconnectHandler = std::function<void(std::shared_ptr<Session>)>;
 
     // Construct a session. `connection` is the freshly-accepted connection
@@ -172,6 +174,14 @@ public:
     // precise connection rather than kicking every live session for the
     // player (deferred item 41). Global strand only.
     void bind_player(int player_id, std::string token_hash);
+
+    // Update the bound token hash in place after a successful token rotation
+    // (problem 2: RefreshToken rotates the pair and binds the new access token
+    // hash to the same session id). Keeps the phase and player binding
+    // unchanged. Global strand only.
+    void update_token_hash(std::string token_hash) {
+        token_hash_ = std::move(token_hash);
+    }
 
     // Mark this session's disconnect reason (e.g. kKicked for single-end
     // login / revokeSession). First-writer-wins: if a reason has already been

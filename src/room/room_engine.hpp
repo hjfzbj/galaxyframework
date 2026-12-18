@@ -22,10 +22,12 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -94,12 +96,27 @@ public:
     // PlayerKicked-fled / PasswordTooLong / WrongPassword / RoomFull /
     // RoomLocked); the onBeforePlayerEnter hook and seat mutation run on the
     // room strand.
-    int join_room(int room_id, int player_id, const std::string& password);
+    //
+    // Problem 8: when `on_complete` is provided, a successful synchronous
+    // precondition returns Success and the final second-check result is
+    // delivered asynchronously on the GLOBAL strand via on_complete
+    // (Success / RoomFull / RoomLocked / RoomNotFound); on failure the
+    // optimistic player->room mapping is cleared BEFORE the callback runs.
+    // Synchronous precondition failures still return the error code
+    // immediately (on_complete not invoked). When on_complete is empty the
+    // legacy int result is returned.
+    using JoinRoomCallback = std::function<void(int err_code)>;
+    using QuickJoinCallback = std::function<void(int err_code, int room_id)>;
+    int join_room(int room_id, int player_id, const std::string& password,
+                  JoinRoomCallback on_complete = {});
 
-    // Quick join: pick the most recent non-full, non-encrypted, PREPARING room
-    // of `category` and join it. Fills out_room_id on success.
+    // Quick join: pick the most recent (highest id) non-full, non-encrypted,
+    // unlocked PREPARING room of `category` (problem 20: reverse iteration of
+    // the ordered room table stops at the first match) and join it. Fills
+    // out_room_id on success. `on_complete(err_code, room_id)` receives the
+    // asynchronous seat result by value on the global strand (problem 8).
     int quick_join(const std::string& category, int player_id,
-                   int& out_room_id);
+                   int& out_room_id, QuickJoinCallback on_complete = {});
 
     // Active leave (flee): the player cannot re-enter the same room (section
     // 2.2). The onBeforePlayerLeaveRoom(kicked=false) hook gates the leave;
@@ -312,7 +329,16 @@ private:
     std::function<void(int room_id, bool created)> room_chat_lifecycle_cb_;
 
     // ---- Global state (global strand only) ----------------------------------
-    std::unordered_map<int, std::shared_ptr<Room>> rooms_;
+    // Ordered by room id (problem 13/20): get_room_list and quick_join walk
+    // it in descending id order and stop early.
+    std::map<int, std::shared_ptr<Room>> rooms_;
+    // Room label parse cache (problem 13): room_id -> (raw label, parsed kv).
+    // Global strand only; mutable for lazy population from const
+    // get_room_list(). Validated by comparing the raw label string, so a
+    // set_room_label on the room strand is picked up on the next read.
+    mutable std::unordered_map<
+        int, std::pair<std::string, std::map<std::string, std::string>>>
+        label_cache_;
     std::unordered_map<int, int> player_to_room_;  // player_id -> room_id
     int next_room_id_ = 1;                          // 0 reserved for world chat
     std::shared_ptr<Room> world_room_;              // fixed id=0, never dissolved
